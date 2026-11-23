@@ -489,13 +489,28 @@ UalDlp::reorder(const Matrix&          in,
     return UALError::UAL_SUCCESS;
 }
 
-UALError
+std::vector<UALError>
 UalDlp::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
 {
+    std::vector<UALError> group_status(groups.size(),
+                                       UALError::UAL_NOT_EXECUTED);
+    if (groups.empty()) {
+        return group_status;
+    }
+
     PreparedBatchGemmArgs prepared;
-    UALError prep_status = prepare_batch_gemm_args(groups, accType, prepared);
+    std::size_t           failed_group_index = groups.size();
+    UALError              prep_status =
+        prepare_batch_gemm_args(groups, accType, prepared, &failed_group_index);
     if (prep_status != UALError::UAL_SUCCESS) {
-        return prep_status;
+        if (failed_group_index < group_status.size()) {
+            group_status[failed_group_index] = prep_status;
+        } else {
+            for (auto& status : group_status) {
+                status = prep_status;
+            }
+        }
+        return group_status;
     }
 
     // Build metadata for each group using DlpUalPlan for post-ops
@@ -554,9 +569,10 @@ UalDlp::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
         }
     }
     if (has_group_scale) {
-        for (const auto& g : groups) {
-            if (!g.group_scale) {
-                return UALError::UAL_NOT_SUPPORTED;
+        for (std::size_t i = 0; i < groups.size(); ++i) {
+            if (!groups[i].group_scale) {
+                group_status[i] = UALError::UAL_NOT_SUPPORTED;
+                return group_status;
             }
         }
     }
@@ -1448,22 +1464,69 @@ UalDlp::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
 
         default:
             // No aocl_batch_gemm_* for this (a,b,c,acc) tuple.
-            return UALError::UAL_NO_MATCHING_API;
+            for (auto& status : group_status) {
+                status = UALError::UAL_NO_MATCHING_API;
+            }
+            return group_status;
     }
 
-    // Check metadata for errors (e.g., ISA not supported)
+    // The classic batch guard reports a NULL array argument on every group
+    // before processing any of them. Keep that batch-wide rejection on every
+    // UAL status instead of treating groups after the first as skipped.
+    bool all_null_pointer = !metadata.empty();
     for (std::size_t i = 0; i < metadata.size(); ++i) {
+        all_null_pointer =
+            all_null_pointer && metadata[i] != nullptr
+            && metadata[i]->error_hndl.error_code == DLP_CLSC_NULL_POINTER;
+    }
+    if (all_null_pointer) {
+        for (auto& status : group_status) {
+            status = UALError::UAL_FAILURE;
+        }
+        return group_status;
+    }
+
+    // A batch-level ISA gate writes NOT_SUPPORTED to every group without
+    // processing any of them. Preserve that result across the vector.
+    bool all_not_supported = !metadata.empty();
+    for (std::size_t i = 0; i < metadata.size(); ++i) {
+        all_not_supported =
+            all_not_supported && metadata[i] != nullptr
+            && metadata[i]->error_hndl.error_code == DLP_CLSC_NOT_SUPPORTED;
+    }
+    if (all_not_supported) {
+        for (auto& status : group_status) {
+            status = UALError::UAL_NOT_SUPPORTED;
+        }
+        return group_status;
+    }
+
+    // Map the first processed failure, then label its skipped tail explicitly.
+    bool failed = false;
+    for (std::size_t i = 0; i < metadata.size(); ++i) {
+        if (failed) {
+            group_status[i] = UALError::UAL_NOT_EXECUTED;
+            continue;
+        }
         if (metadata[i] != nullptr) {
-            if (metadata[i]->error_hndl.error_code == DLP_CLSC_NOT_SUPPORTED) {
-                return UALError::UAL_NOT_SUPPORTED;
+            const dlp_clsc_err_t error_code =
+                metadata[i]->error_hndl.error_code;
+            if (error_code == DLP_CLSC_SUCCESS) {
+                group_status[i] = UALError::UAL_SUCCESS;
+            } else if (error_code == DLP_CLSC_NOT_SUPPORTED) {
+                group_status[i] = UALError::UAL_NOT_SUPPORTED;
+                failed          = true;
+            } else {
+                group_status[i] = UALError::UAL_FAILURE;
+                failed          = true;
             }
-            if (metadata[i]->error_hndl.error_code != DLP_CLSC_SUCCESS) {
-                return UALError::UAL_FAILURE;
-            }
+        } else {
+            group_status[i] = UALError::UAL_FAILURE;
+            failed          = true;
         }
     }
 
-    return UALError::UAL_SUCCESS;
+    return group_status;
 }
 
 void

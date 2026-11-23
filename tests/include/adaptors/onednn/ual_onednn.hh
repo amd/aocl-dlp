@@ -114,10 +114,11 @@ class UalOneDNN : public IUal
      *
      * @param groups Vector of batch groups
      * @param accType Accumulation type
-     * @return UALError Error code indicating success or failure
+     * @return One status per input group; groups skipped after an earlier
+     *         failure report UAL_NOT_EXECUTED.
      */
-    UALError batch_gemm(std::vector<BatchGroup>& groups,
-                        MatrixType               accType) override;
+    std::vector<UALError> batch_gemm(std::vector<BatchGroup>& groups,
+                                     MatrixType               accType) override;
 
     /**
      * @brief Prepare backend-specific metadata for batch GEMM

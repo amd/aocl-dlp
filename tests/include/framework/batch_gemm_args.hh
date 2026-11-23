@@ -123,9 +123,13 @@ validate_type_consistency(const Matrix& A,
 inline UALError
 prepare_batch_gemm_args(const std::vector<BatchGroup>& groups,
                         MatrixType                     accType,
-                        PreparedBatchGemmArgs&         out)
+                        PreparedBatchGemmArgs&         out,
+                        std::size_t* failed_group_index = nullptr)
 {
     out.clear();
+    if (failed_group_index != nullptr) {
+        *failed_group_index = groups.size();
+    }
 
     if (groups.empty()) {
         return UALError::UAL_FAILURE;
@@ -160,13 +164,21 @@ prepare_batch_gemm_args(const std::vector<BatchGroup>& groups,
 
     size_t total_matrices = 0;
 
-    for (const auto& group : groups) {
+    for (std::size_t group_index = 0; group_index < groups.size();
+         ++group_index) {
+        const auto& group = groups[group_index];
         if (!group.validate()) {
+            if (failed_group_index != nullptr) {
+                *failed_group_index = group_index;
+            }
             return UALError::UAL_FAILURE;
         }
 
         if (group.A_matrices.size()
             > static_cast<size_t>(std::numeric_limits<md_t>::max())) {
+            if (failed_group_index != nullptr) {
+                *failed_group_index = group_index;
+            }
             return UALError::UAL_NOT_SUPPORTED;
         }
 
@@ -180,6 +192,9 @@ prepare_batch_gemm_args(const std::vector<BatchGroup>& groups,
 
             if (!validate_type_consistency(A, B, C, first_group, first_a_type,
                                            first_b_type, first_c_type)) {
+                if (failed_group_index != nullptr) {
+                    *failed_group_index = group_index;
+                }
                 return UALError::UAL_NOT_SUPPORTED;
             }
 
@@ -199,6 +214,9 @@ prepare_batch_gemm_args(const std::vector<BatchGroup>& groups,
             // shared `order` value.
             if (A.getLayout() != B.getLayout()
                 || A.getLayout() != C.getLayout()) {
+                if (failed_group_index != nullptr) {
+                    *failed_group_index = group_index;
+                }
                 return UALError::UAL_NOT_SUPPORTED;
             }
 
@@ -250,6 +268,9 @@ prepare_batch_gemm_args(const std::vector<BatchGroup>& groups,
                            != B.getLeadingDimension()
                     || group.C_matrices[i].getLeadingDimension()
                            != C.getLeadingDimension()) {
+                    if (failed_group_index != nullptr) {
+                        *failed_group_index = group_index;
+                    }
                     return UALError::UAL_NOT_SUPPORTED;
                 }
             }
@@ -340,8 +361,12 @@ prepare_batch_gemm_args(const std::vector<BatchGroup>& groups,
 
     // Validate group_scale consistency: all-or-nothing
     if (out.has_group_scale) {
-        for (const auto& gs : out.group_scale_per_group) {
-            if (!gs) {
+        for (std::size_t group_index = 0;
+             group_index < out.group_scale_per_group.size(); ++group_index) {
+            if (!out.group_scale_per_group[group_index]) {
+                if (failed_group_index != nullptr) {
+                    *failed_group_index = group_index;
+                }
                 return UALError::UAL_NOT_SUPPORTED;
             }
         }

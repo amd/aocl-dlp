@@ -34,10 +34,12 @@
 #include "framework/utils/arg_parser.hh"
 #include "framework/utils/yaml_parser.hh"
 #include "test_config.hh"
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <gtest/gtest.h>
 #include <iterator>
 #include <string>
@@ -831,10 +833,10 @@ TEST(BatchGemmTest, SingleGroupSingleMatrix)
     ASSERT_NE(ual_ref, nullptr);
 
     auto status_dlp = ual_dlp->batch_gemm(dlp_groups, MatrixType::f32);
-    ASSERT_EQ(status_dlp, UALError::UAL_SUCCESS);
+    ASSERT_EQ(aggregateBatchGemmStatus(status_dlp), UALError::UAL_SUCCESS);
 
     auto status_ref = ual_ref->batch_gemm(ref_groups, MatrixType::f32);
-    ASSERT_EQ(status_ref, UALError::UAL_SUCCESS);
+    ASSERT_EQ(aggregateBatchGemmStatus(status_ref), UALError::UAL_SUCCESS);
 
     compareGroupResults(dlp_groups, ref_groups);
 }
@@ -858,10 +860,10 @@ TEST(BatchGemmTest, MultipleGroupsMultipleMatrices)
     ASSERT_NE(ual_ref, nullptr);
 
     auto status_dlp = ual_dlp->batch_gemm(dlp_groups, MatrixType::f32);
-    ASSERT_EQ(status_dlp, UALError::UAL_SUCCESS);
+    ASSERT_EQ(aggregateBatchGemmStatus(status_dlp), UALError::UAL_SUCCESS);
 
     auto status_ref = ual_ref->batch_gemm(ref_groups, MatrixType::f32);
-    ASSERT_EQ(status_ref, UALError::UAL_SUCCESS);
+    ASSERT_EQ(aggregateBatchGemmStatus(status_ref), UALError::UAL_SUCCESS);
 
     compareGroupResults(dlp_groups, ref_groups);
 }
@@ -897,10 +899,10 @@ TEST(BatchGemmTest, MixedGroupConfigurations)
     ASSERT_NE(ual_ref, nullptr);
 
     auto status_dlp = ual_dlp->batch_gemm(dlp_groups, MatrixType::f32);
-    ASSERT_EQ(status_dlp, UALError::UAL_SUCCESS);
+    ASSERT_EQ(aggregateBatchGemmStatus(status_dlp), UALError::UAL_SUCCESS);
 
     auto status_ref = ual_ref->batch_gemm(ref_groups, MatrixType::f32);
-    ASSERT_EQ(status_ref, UALError::UAL_SUCCESS);
+    ASSERT_EQ(aggregateBatchGemmStatus(status_ref), UALError::UAL_SUCCESS);
 
     compareGroupResults(dlp_groups, ref_groups);
 }
@@ -931,11 +933,11 @@ TEST(BatchGemmTest, GlobalPostOpsBasic)
     ASSERT_NE(ual_ref, nullptr);
 
     auto status_dlp = ual_dlp->batch_gemm(dlp_groups, MatrixType::f32);
-    ASSERT_EQ(status_dlp, UALError::UAL_SUCCESS)
+    ASSERT_EQ(aggregateBatchGemmStatus(status_dlp), UALError::UAL_SUCCESS)
         << "DLP batch GEMM with PostOps should succeed";
 
     auto status_ref = ual_ref->batch_gemm(ref_groups, MatrixType::f32);
-    ASSERT_EQ(status_ref, UALError::UAL_SUCCESS)
+    ASSERT_EQ(aggregateBatchGemmStatus(status_ref), UALError::UAL_SUCCESS)
         << "REF batch GEMM with PostOps should succeed";
 
     // Compare results (with PostOps tolerance)
@@ -1004,11 +1006,11 @@ TEST(BatchGemmTest, GlobalPostOpsMultipleGroups)
     ASSERT_NE(ual_ref, nullptr);
 
     auto status_dlp = ual_dlp->batch_gemm(dlp_groups, MatrixType::f32);
-    ASSERT_EQ(status_dlp, UALError::UAL_SUCCESS)
+    ASSERT_EQ(aggregateBatchGemmStatus(status_dlp), UALError::UAL_SUCCESS)
         << "DLP batch GEMM with multi-group PostOps should succeed";
 
     auto status_ref = ual_ref->batch_gemm(ref_groups, MatrixType::f32);
-    ASSERT_EQ(status_ref, UALError::UAL_SUCCESS)
+    ASSERT_EQ(aggregateBatchGemmStatus(status_ref), UALError::UAL_SUCCESS)
         << "REF batch GEMM with multi-group PostOps should succeed";
 
     // Compare results with higher tolerance for PostOps
@@ -1210,6 +1212,277 @@ TEST(BatchGemmTest, U8S8SkippedGroupsReportFailureNotSuccess)
 TEST(BatchGemmTest, S8S8SkippedGroupsReportFailureNotSuccess)
 {
     verifyInt8SkippedGroupsReportFailure<int8_t>(aocl_batch_gemm_s8s8s32os32);
+}
+
+struct BatchGemmSkippedGroupArgs
+{
+    static constexpr std::size_t kGroupCount = 3;
+    static constexpr md_t        kDim        = 8;
+
+    std::vector<char>            order;
+    std::vector<char>            transa;
+    std::vector<char>            transb;
+    std::vector<char>            mem_format_a;
+    std::vector<char>            mem_format_b;
+    std::vector<md_t>            m;
+    std::vector<md_t>            n;
+    std::vector<md_t>            k;
+    std::vector<md_t>            lda;
+    std::vector<md_t>            ldb;
+    std::vector<md_t>            ldc;
+    std::vector<md_t>            group_size;
+    std::vector<dlp_metadata_t>  metadata;
+    std::vector<dlp_metadata_t*> metadata_ptrs;
+
+    BatchGemmSkippedGroupArgs()
+        : order(kGroupCount, 'r')
+        , transa(kGroupCount, 'n')
+        , transb(kGroupCount, 'n')
+        , mem_format_a(kGroupCount, 'n')
+        , mem_format_b(kGroupCount, 'n')
+        , m(kGroupCount, kDim)
+        , n(kGroupCount, kDim)
+        , k(kGroupCount, kDim)
+        , lda(kGroupCount, kDim)
+        , ldb(kGroupCount, kDim)
+        , ldc(kGroupCount, kDim)
+        , group_size(kGroupCount, 1)
+        , metadata(kGroupCount)
+        , metadata_ptrs(kGroupCount)
+    {
+        // Fail the first group before it can read matrix data. Every later
+        // group is therefore skipped by the low-level batch API.
+        transb[0] = 'z';
+        for (std::size_t i = 0; i < kGroupCount; ++i) {
+            std::memset(&metadata[i], 0, sizeof(dlp_metadata_t));
+            metadata_ptrs[i] = &metadata[i];
+        }
+    }
+};
+
+struct NamedBatchGemmInvoker
+{
+    const char*                                     name;
+    std::function<void(BatchGemmSkippedGroupArgs&)> invoke;
+};
+
+template<typename AlphaType,
+         typename AType,
+         typename BType,
+         typename CType,
+         typename BatchFn>
+NamedBatchGemmInvoker
+makeBatchGemmInvoker(const char* name, BatchFn batch_gemm)
+{
+    return { name, [batch_gemm](BatchGemmSkippedGroupArgs& args) {
+                const std::size_t count =
+                    BatchGemmSkippedGroupArgs::kGroupCount;
+                const std::size_t matrix_elements =
+                    static_cast<std::size_t>(BatchGemmSkippedGroupArgs::kDim)
+                    * BatchGemmSkippedGroupArgs::kDim;
+
+                std::vector<std::vector<AType>> a_data(
+                    count, std::vector<AType>(matrix_elements, AType{}));
+                std::vector<std::vector<BType>> b_data(
+                    count, std::vector<BType>(matrix_elements, BType{}));
+                std::vector<std::vector<CType>> c_data(
+                    count, std::vector<CType>(matrix_elements, CType{}));
+                std::vector<AlphaType> alpha(count, static_cast<AlphaType>(1));
+                std::vector<AlphaType> beta(count, static_cast<AlphaType>(0));
+                std::vector<const AType*> a_ptrs(count);
+                std::vector<const BType*> b_ptrs(count);
+                std::vector<CType*>       c_ptrs(count);
+                for (std::size_t i = 0; i < count; ++i) {
+                    a_ptrs[i] = a_data[i].data();
+                    b_ptrs[i] = b_data[i].data();
+                    c_ptrs[i] = c_data[i].data();
+                }
+
+                batch_gemm(
+                    args.order.data(), args.transa.data(), args.transb.data(),
+                    args.m.data(), args.n.data(), args.k.data(), alpha.data(),
+                    a_ptrs.data(), args.lda.data(), b_ptrs.data(),
+                    args.ldb.data(), beta.data(), c_ptrs.data(),
+                    args.ldc.data(),
+                    static_cast<md_t>(BatchGemmSkippedGroupArgs::kGroupCount),
+                    args.group_size.data(), args.mem_format_a.data(),
+                    args.mem_format_b.data(), args.metadata_ptrs.data());
+            } };
+}
+
+TEST(BatchGemmTest, SkippedGroupsReportFailureAcrossApis)
+{
+    const std::vector<NamedBatchGemmInvoker> apis = {
+        makeBatchGemmInvoker<float, bfloat16, bfloat16, float>(
+            "bf16bf16f32of32", aocl_batch_gemm_bf16bf16f32of32),
+        makeBatchGemmInvoker<float, bfloat16, bfloat16, bfloat16>(
+            "bf16bf16f32obf16", aocl_batch_gemm_bf16bf16f32obf16),
+        makeBatchGemmInvoker<int32_t, bfloat16, int8_t, int32_t>(
+            "bf16s8s32os32", aocl_batch_gemm_bf16s8s32os32),
+        makeBatchGemmInvoker<int32_t, bfloat16, int8_t, int8_t>(
+            "bf16s8s32os8", aocl_batch_gemm_bf16s8s32os8),
+        makeBatchGemmInvoker<int32_t, bfloat16, int8_t, uint8_t>(
+            "bf16s8s32ou8", aocl_batch_gemm_bf16s8s32ou8),
+        makeBatchGemmInvoker<int32_t, bfloat16, int8_t, float>(
+            "bf16s8s32of32", aocl_batch_gemm_bf16s8s32of32),
+        makeBatchGemmInvoker<int32_t, bfloat16, int8_t, bfloat16>(
+            "bf16s8s32obf16", aocl_batch_gemm_bf16s8s32obf16),
+        makeBatchGemmInvoker<int32_t, float, int8_t, int32_t>(
+            "f32s8s32os32", aocl_batch_gemm_f32s8s32os32),
+        makeBatchGemmInvoker<int32_t, float, int8_t, int8_t>(
+            "f32s8s32os8", aocl_batch_gemm_f32s8s32os8),
+        makeBatchGemmInvoker<int32_t, float, int8_t, uint8_t>(
+            "f32s8s32ou8", aocl_batch_gemm_f32s8s32ou8),
+        makeBatchGemmInvoker<int32_t, float, int8_t, float>(
+            "f32s8s32of32", aocl_batch_gemm_f32s8s32of32),
+        makeBatchGemmInvoker<int32_t, float, int8_t, bfloat16>(
+            "f32s8s32obf16", aocl_batch_gemm_f32s8s32obf16),
+        makeBatchGemmInvoker<float, bfloat16, int8_t, float>(
+            "bf16s4f32of32", aocl_batch_gemm_bf16s4f32of32),
+        makeBatchGemmInvoker<float, bfloat16, int8_t, bfloat16>(
+            "bf16s4f32obf16", aocl_batch_gemm_bf16s4f32obf16),
+        makeBatchGemmInvoker<float, bfloat16, uint8_t, float>(
+            "bf16u4f32of32", aocl_batch_gemm_bf16u4f32of32),
+        makeBatchGemmInvoker<float, bfloat16, uint8_t, bfloat16>(
+            "bf16u4f32obf16", aocl_batch_gemm_bf16u4f32obf16),
+        makeBatchGemmInvoker<float16, float16, float16, float16>(
+            "f16f16f16of16", aocl_batch_gemm_f16f16f16of16),
+        makeBatchGemmInvoker<float16, float16, float16, float>(
+            "f16f16f16of32", aocl_batch_gemm_f16f16f16of32),
+        makeBatchGemmInvoker<float, float, float16, float>(
+            "f32f16f32of32", aocl_batch_gemm_f32f16f32of32),
+        makeBatchGemmInvoker<int32_t, int8_t, int8_t, float>(
+            "s8s8s32of32_sym_quant", aocl_batch_gemm_s8s8s32of32_sym_quant),
+        makeBatchGemmInvoker<int32_t, int8_t, int8_t, bfloat16>(
+            "s8s8s32obf16_sym_quant", aocl_batch_gemm_s8s8s32obf16_sym_quant),
+    };
+
+    std::size_t exercised = 0;
+    for (const auto& api : apis) {
+        BatchGemmSkippedGroupArgs args;
+        api.invoke(args);
+
+        const bool isa_gate = std::all_of(
+            args.metadata.begin(), args.metadata.end(), [](const auto& meta) {
+                return meta.error_hndl.error_code == DLP_CLSC_NOT_SUPPORTED;
+            });
+        if (isa_gate) {
+            for (std::size_t i = 0; i < args.metadata.size(); ++i) {
+                EXPECT_EQ(args.metadata[i].error_hndl.error_code,
+                          DLP_CLSC_NOT_SUPPORTED)
+                    << api.name << ": ISA rejection group " << i;
+            }
+            continue;
+        }
+
+        ++exercised;
+        EXPECT_EQ(args.metadata[0].error_hndl.error_code,
+                  DLP_CLSC_INVALID_TRANSPOSE)
+            << api.name << ": first group's invalid transpose was not reported";
+        for (std::size_t i = 1; i < args.metadata.size(); ++i) {
+            EXPECT_EQ(args.metadata[i].error_hndl.error_code, DLP_CLSC_FAILURE)
+                << api.name << ": skipped group " << i
+                << " must report failure";
+        }
+    }
+
+    if (exercised == 0) {
+        GTEST_SKIP() << "No affected batch GEMM API is supported on this CPU";
+    }
+}
+
+TEST(BatchGemmTest, GroupedUalBatchGemmReturnsOneStatusPerGroup)
+{
+    std::vector<BatchGroup> base_groups;
+    base_groups.push_back(
+        makeF32Group(8, 8, 8, 1, 1.0, 0.0, /*seed_offset=*/1));
+    base_groups.push_back(
+        makeF32Group(8, 8, 8, 1, 1.0, 0.0, /*seed_offset=*/2));
+
+    std::vector<UALType> backends = { UALType::DLP, UALType::REF };
+#ifdef DLP_TESTING_ENABLE_ONEDNN
+    backends.push_back(UALType::ONEDNN);
+#endif
+    for (UALType type : backends) {
+        auto ual = UalFactory::createUal(type);
+        ASSERT_NE(ual, nullptr);
+
+        auto       groups   = cloneGroups(base_groups);
+        const auto statuses = ual->batch_gemm(groups, MatrixType::f32);
+        ASSERT_EQ(statuses.size(), groups.size());
+        for (std::size_t i = 0; i < statuses.size(); ++i) {
+            EXPECT_EQ(statuses[i], UALError::UAL_SUCCESS)
+                << "backend " << static_cast<int>(type) << ", group " << i;
+        }
+        EXPECT_EQ(aggregateBatchGemmStatus(statuses), UALError::UAL_SUCCESS);
+    }
+}
+
+TEST(BatchGemmTest, GroupedUalBatchGemmReportsPreflightGroupFailure)
+{
+    std::vector<BatchGroup> groups;
+    groups.push_back(makeF32Group(8, 8, 8, 1, 1.0, 0.0, 1));
+    groups.push_back(makeF32Group(8, 8, 8, 1, 1.0, 0.0, 2));
+    ++groups[1].m; // Invalidates only the second group's matrix dimensions.
+
+    auto ual = UalFactory::createUal(UALType::DLP);
+    ASSERT_NE(ual, nullptr);
+    const auto statuses = ual->batch_gemm(groups, MatrixType::f32);
+
+    ASSERT_EQ(statuses.size(), groups.size());
+    EXPECT_EQ(statuses[0], UALError::UAL_NOT_EXECUTED);
+    EXPECT_EQ(statuses[1], UALError::UAL_FAILURE);
+    EXPECT_EQ(aggregateBatchGemmStatus(statuses), UALError::UAL_FAILURE);
+}
+
+TEST(BatchGemmTest, GroupedUalBatchGemmReportsBatchWideNullArrayFailure)
+{
+    std::vector<BatchGroup> groups(2);
+    for (auto& group : groups) {
+        group.m = 8;
+        group.n = 8;
+        group.k = 8;
+    }
+
+    auto ual = UalFactory::createUal(UALType::DLP);
+    ASSERT_NE(ual, nullptr);
+    const auto statuses = ual->batch_gemm(groups, MatrixType::f32);
+
+    ASSERT_EQ(statuses.size(), groups.size());
+    for (UALError status : statuses) {
+        EXPECT_EQ(status, UALError::UAL_FAILURE);
+    }
+    EXPECT_EQ(aggregateBatchGemmStatus(statuses), UALError::UAL_FAILURE);
+}
+
+TEST(BatchGemmTest, GroupedUalBatchGemmReportsFailureAndSkippedTail)
+{
+    std::vector<BatchGroup> groups;
+    groups.push_back(makeF32Group(8, 8, 8, 1, 1.0, 0.0, 1));
+    groups.push_back(makeF32Group(8, 8, 8, 1, 1.0, 0.0, 2));
+    groups.push_back(makeF32Group(8, 8, 8, 1, 1.0, 0.0, 3));
+
+    // BatchGroup validation checks the logical dimensions, while the classic
+    // API validates leading dimensions as it reaches each group. This makes
+    // the second group fail at execution time after group 0 has completed.
+    groups[1].A_matrices[0] =
+        Matrix(8, 8, MatrixType::f32, MatrixLayout::ROW_MAJOR, -2);
+
+    auto ual = UalFactory::createUal(UALType::DLP);
+    ASSERT_NE(ual, nullptr);
+    const auto statuses = ual->batch_gemm(groups, MatrixType::f32);
+
+    ASSERT_EQ(statuses.size(), groups.size());
+    if (statuses[0] == UALError::UAL_NOT_SUPPORTED) {
+        for (UALError status : statuses) {
+            EXPECT_EQ(status, UALError::UAL_NOT_SUPPORTED);
+        }
+        GTEST_SKIP() << "F32 batch GEMM is not supported on this processor";
+    }
+    EXPECT_EQ(statuses[0], UALError::UAL_SUCCESS);
+    EXPECT_EQ(statuses[1], UALError::UAL_FAILURE);
+    EXPECT_EQ(statuses[2], UALError::UAL_NOT_EXECUTED);
+    EXPECT_EQ(aggregateBatchGemmStatus(statuses), UALError::UAL_FAILURE);
 }
 
 // ============================================================================
@@ -2058,7 +2331,8 @@ class BatchGemmYamlTest : public ::testing::TestWithParam<BatchGemmTestConfig>
             << "Failed to create REF UAL for test: " << config.name;
 
         // Execute DLP implementation
-        auto status_dlp = ual_dlp->batch_gemm(dlp_groups, config.acc_type);
+        auto status_dlp = aggregateBatchGemmStatus(
+            ual_dlp->batch_gemm(dlp_groups, config.acc_type));
 
         // Skip test if ISA not supported (e.g., AVX512_BF16 for BF16,
         // AVX512_VNNI for INT8)
@@ -2073,7 +2347,8 @@ class BatchGemmYamlTest : public ::testing::TestWithParam<BatchGemmTestConfig>
         }
 
         // Execute reference implementation
-        auto status_ref = ual_ref->batch_gemm(ref_groups, config.acc_type);
+        auto status_ref = aggregateBatchGemmStatus(
+            ual_ref->batch_gemm(ref_groups, config.acc_type));
 
         if (params_valid) {
             // For valid parameters, both implementations should succeed

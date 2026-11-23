@@ -127,8 +127,8 @@ class UalRef : public IUal
                      const GroupScaleParam* group_scale = nullptr,
                      const WOQParam*        woq         = nullptr) override;
 
-    UALError batch_gemm(std::vector<BatchGroup>& groups,
-                        MatrixType               accType) override;
+    std::vector<UALError> batch_gemm(std::vector<BatchGroup>& groups,
+                                     MatrixType               accType) override;
 
     /**
      * @brief Prepare backend-specific metadata for batch GEMM

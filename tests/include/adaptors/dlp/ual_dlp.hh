@@ -151,8 +151,8 @@ class UalDlp : public IUal
     // Return the native DLP error from the most recent reorder operation.
     dlp_clsc_err_t lastErrorCode() const { return m_last_error_code; }
 
-    UALError batch_gemm(std::vector<BatchGroup>& groups,
-                        MatrixType               accType) override;
+    std::vector<UALError> batch_gemm(std::vector<BatchGroup>& groups,
+                                     MatrixType               accType) override;
 
     /**
      * @brief Prepare backend-specific metadata for batch GEMM

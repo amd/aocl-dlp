@@ -1555,6 +1555,14 @@ aocl_gemm_f32f32f32of32(const char      order,
  * @param[in,out] metadata Array of group_count metadata pointers; NULL causes
  *                         a clean return without computation, and non-NULL
  *                         elements may receive an error status.
+ *
+ * @details Processing stops when a group fails. A group that was processed
+ * and succeeded reports @c DLP_CLSC_SUCCESS; groups skipped after a group
+ * failure report @c DLP_CLSC_FAILURE; and the group that failed reports its
+ * error, including @c DLP_CLSC_FAILURE for a generic failure. A batch-level
+ * rejection, such as @c DLP_CLSC_NOT_SUPPORTED, may be reported for every
+ * non-NULL metadata entry without processing any group. Callers must inspect
+ * the metadata status rather than relying on its initial value.
  */
 DLP_CLASSIC_EXPORT void
 aocl_batch_gemm_bf16bf16f32of32(const char*      order,

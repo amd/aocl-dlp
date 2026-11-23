@@ -36,18 +36,6 @@
 #include "logging/dlp_gemm_logger.h"
 #include "threading/dlp_gemm_thread_decor_openmp.h"
 
-// Mark only groups skipped after an error. Successful batches pass
-// first_group == group_count, avoiding the previous full metadata pre-pass.
-static inline void
-dlp_batch_mark_remaining_groups_failed(md_t             first_group,
-                                       md_t             group_count,
-                                       dlp_metadata_t** metadata)
-{
-    for (iter_t gc_i = first_group; gc_i < group_count; gc_i++) {
-        DLP_METADATA_SET_ERROR(metadata[gc_i], DLP_CLSC_FAILURE);
-    }
-}
-
 static dlp_clsc_err_t
 dlp_batch_prepare_s8s8_cntx(dlp_gemm_cntx_t* cntx, dlp_metadata_t* metadata)
 {

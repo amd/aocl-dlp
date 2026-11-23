@@ -71,6 +71,8 @@ aocl_batch_gemm_f32f16f32of32(const char*      order,
                                         beta, c, ldc, group_count, group_size,
                                         mem_format_a, mem_format_b, metadata);
 
+    md_t first_unprocessed_group = group_count;
+
     DLP_GEMM_START_LOGGER();
     BATCH_DLP_GEMM_WRITE_LOGGER("f32f16f32of32", order, transa, transb,
                                 group_count, group_size, m, n, k,
@@ -104,6 +106,7 @@ aocl_batch_gemm_f32f16f32of32(const char*      order,
     for (iter_t gc_i = 0; gc_i < group_count; gc_i++) {
 
         DLP_METADATA_SET_ERROR(metadata[gc_i], DLP_CLSC_SUCCESS);
+        first_unprocessed_group = gc_i + 1;
 
         // Group_size is used across
         md_t g_sz = group_size[gc_i];
@@ -273,5 +276,7 @@ aocl_batch_gemm_f32f16f32of32(const char*      order,
         mat_idx += g_sz;
     }
 err_hndl:;
+    dlp_batch_mark_remaining_groups_failed(first_unprocessed_group, group_count,
+                                           metadata);
     DLP_GEMM_STOP_LOGGER();
 }

@@ -2080,9 +2080,11 @@ namespace {
 // storage and operates with zero copies.
 // ============================================================================
 
-UALError
+std::vector<UALError>
 UalOneDNN::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
 {
+    std::vector<UALError> group_status(groups.size(),
+                                       UALError::UAL_NOT_EXECUTED);
     using dlp::testing::framework::MatrixMemFormat;
 
     // Native fp16 accumulation has no oneDNN equivalent (see the matching
@@ -2090,12 +2092,18 @@ UalOneDNN::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
     // here too rather than silently running with oneDNN's default (f32)
     // internal accumulation.
     if (accType == MatrixType::fp16) {
-        return UALError::UAL_NOT_SUPPORTED;
+        for (auto& status : group_status) {
+            status = UALError::UAL_NOT_SUPPORTED;
+        }
+        return group_status;
     }
 
-    for (auto& group : groups) {
+    for (std::size_t group_index = 0; group_index < groups.size();
+         ++group_index) {
+        auto& group = groups[group_index];
         if (!group.validate()) {
-            return UALError::UAL_FAILURE;
+            group_status[group_index] = UALError::UAL_FAILURE;
+            return group_status;
         }
 
         // Reject group attributes this batch path does not implement.
@@ -2109,11 +2117,13 @@ UalOneDNN::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
         // path gains real support.
         if (!group.post_op_params.empty() || group.a_quant
             || group.group_scale) {
-            return UALError::UAL_NOT_SUPPORTED;
+            group_status[group_index] = UALError::UAL_NOT_SUPPORTED;
+            return group_status;
         }
 
         md_t batch_size = static_cast<md_t>(group.size());
         if (batch_size == 0) {
+            group_status[group_index] = UALError::UAL_SUCCESS;
             continue;
         }
 
@@ -2130,9 +2140,11 @@ UalOneDNN::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
                     plan->executeWith(group.A_matrices[i], group.B_matrices[i],
                                       group.C_matrices[i]);
                 if (err != UALError::UAL_SUCCESS) {
-                    return err;
+                    group_status[group_index] = err;
+                    return group_status;
                 }
             }
+            group_status[group_index] = UALError::UAL_SUCCESS;
             continue;
         }
 
@@ -2146,14 +2158,16 @@ UalOneDNN::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
 
         if (!isTypeSupported(a_type) || !isTypeSupported(b_type)
             || !isTypeSupported(c_type)) {
-            return UALError::UAL_NOT_SUPPORTED;
+            group_status[group_index] = UALError::UAL_NOT_SUPPORTED;
+            return group_status;
         }
 
         // See isSaturatingAvx2IntGemm(): reject u8/s8 x s8 s32-accumulation
         // groups on CPUs without AVX2-VNNI or better, where oneDNN's int8
         // GEMM kernel saturates rather than widening its intermediate.
         if (isSaturatingAvx2IntGemm(a_type, b_type, accType)) {
-            return UALError::UAL_NOT_SUPPORTED;
+            group_status[group_index] = UALError::UAL_NOT_SUPPORTED;
+            return group_status;
         }
 
         MatrixLayout a_layout = A0.getLayout();
@@ -2176,7 +2190,8 @@ UalOneDNN::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
         size_t elem_c = getElementSize(c_type);
 
         if (elem_a == 0 || elem_b == 0 || elem_c == 0) {
-            return UALError::UAL_NOT_SUPPORTED;
+            group_status[group_index] = UALError::UAL_NOT_SUPPORTED;
+            return group_status;
         }
 
         size_t phys_a =
@@ -2213,7 +2228,8 @@ UalOneDNN::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
                     || group.A_matrices[i].isTransposed() != trans_a
                     || group.B_matrices[i].isTransposed() != trans_b
                     || group.C_matrices[i].isTransposed()) {
-                    return UALError::UAL_NOT_SUPPORTED;
+                    group_status[group_index] = UALError::UAL_NOT_SUPPORTED;
+                    return group_status;
                 }
                 std::memcpy(a_buf.data() + i * phys_a,
                             group.A_matrices[i].getData(), phys_a);
@@ -2260,7 +2276,8 @@ UalOneDNN::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
                         static_cast<int32_t>(norm_alpha))
                     || !isExactlyRepresentableAsFloat(
                         static_cast<int32_t>(norm_beta))) {
-                    return UALError::UAL_NOT_SUPPORTED;
+                    group_status[group_index] = UALError::UAL_NOT_SUPPORTED;
+                    return group_status;
                 }
 
                 // REF rounds C into the s32 accumulator before applying
@@ -2272,7 +2289,8 @@ UalOneDNN::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
                 if (norm_beta != 0.0
                     && (c_type == MatrixType::f32 || c_type == MatrixType::bf16
                         || c_type == MatrixType::fp16)) {
-                    return UALError::UAL_NOT_SUPPORTED;
+                    group_status[group_index] = UALError::UAL_NOT_SUPPORTED;
+                    return group_status;
                 }
             }
 
@@ -2286,7 +2304,8 @@ UalOneDNN::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
             // (suggestion 16) and the raw-pointer gemm() (suggestion 25);
             // this vector batch overload was missing it too.
             if (norm_alpha == 0.0) {
-                return UALError::UAL_NOT_SUPPORTED;
+                group_status[group_index] = UALError::UAL_NOT_SUPPORTED;
+                return group_status;
             }
 
             dnnl::primitive_attr attr;
@@ -2337,15 +2356,19 @@ UalOneDNN::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
 
         } catch (const dnnl::error& e) {
             if (e.status == dnnl_unimplemented) {
-                return UALError::UAL_NOT_SUPPORTED;
+                group_status[group_index] = UALError::UAL_NOT_SUPPORTED;
+                return group_status;
             }
-            return UALError::UAL_FAILURE;
+            group_status[group_index] = UALError::UAL_FAILURE;
+            return group_status;
         } catch (const std::exception&) {
-            return UALError::UAL_FAILURE;
+            group_status[group_index] = UALError::UAL_FAILURE;
+            return group_status;
         }
+        group_status[group_index] = UALError::UAL_SUCCESS;
     }
 
-    return UALError::UAL_SUCCESS;
+    return group_status;
 }
 
 // ============================================================================

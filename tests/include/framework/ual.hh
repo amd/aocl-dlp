@@ -214,8 +214,38 @@ enum class UALError
     UAL_CAST_ERROR,       /**< Casting error occurred */
     UAL_NOT_SUPPORTED,    /**< Existing API rejected at runtime (e.g. ISA) */
     UAL_NO_MATCHING_API,  /**< No classic aocl_gemm_* for this type combo */
-    UAL_ERROR_MAX         /**< Maximum error code value (for bounds checking) */
+    UAL_NOT_EXECUTED, /**< Group not run because processing stopped on another
+                         group's error */
+    UAL_ERROR_MAX     /**< Maximum error code value (for bounds checking) */
 };
+
+/**
+ * @brief Collapse per-group batch GEMM statuses to the legacy batch status.
+ *
+ * The first actual error determines the aggregate status. Later groups marked
+ * UAL_NOT_EXECUTED do not replace that error. An empty status vector retains
+ * the existing invalid-empty-batch result.
+ */
+inline UALError
+aggregateBatchGemmStatus(const std::vector<UALError>& group_statuses)
+{
+    if (group_statuses.empty()) {
+        return UALError::UAL_FAILURE;
+    }
+
+    bool saw_not_executed = false;
+    for (UALError status : group_statuses) {
+        if (status == UALError::UAL_NOT_EXECUTED) {
+            saw_not_executed = true;
+            continue;
+        }
+        if (status != UALError::UAL_SUCCESS) {
+            return status;
+        }
+    }
+
+    return saw_not_executed ? UALError::UAL_FAILURE : UALError::UAL_SUCCESS;
+}
 
 /** Skip/reject reason for harness and bench. nullptr if it is a hard failure.
  */
@@ -227,6 +257,9 @@ ualRejectionMessage(UALError e)
             return "no matching classic API for this type combination";
         case UALError::UAL_NOT_SUPPORTED:
             return "existing API rejected at runtime (e.g. ISA)";
+        case UALError::UAL_NOT_EXECUTED:
+            return "batch group not run because processing stopped on another "
+                   "group's error";
         default:
             return nullptr;
     }
@@ -374,10 +407,15 @@ class IUal
      * Each group contains matrices with identical dimensions and metadata. The
      * operation applies the same alpha, beta, and post-operations to all
      * matrices within a group while allowing different configurations across
-     * groups.
+     * groups. Returns one status per input group. A batch-wide rejection
+     * reports its mapped status for every group. If processing stops on an
+     * individual group error, that group retains its mapped status and groups
+     * that did not run (including earlier groups skipped by preflight
+     * validation) report UAL_NOT_EXECUTED. The output matrices in @p groups
+     * are modified.
      */
-    virtual UALError batch_gemm(std::vector<BatchGroup>& groups,
-                                MatrixType               accType) = 0;
+    virtual std::vector<UALError> batch_gemm(std::vector<BatchGroup>& groups,
+                                             MatrixType accType) = 0;
 
     /**
      * @brief Prepare backend-specific metadata for batch GEMM

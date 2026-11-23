@@ -362,4 +362,17 @@ dlp_print_msg(char* str, char* file, uint64_t line)
     fflush(stderr);
 }
 
+// Reports DLP_CLSC_FAILURE for batch groups that were never processed because
+// an earlier group failed. Successful batches pass first_group == group_count,
+// so the success path does no extra work.
+DLP_INLINE void
+dlp_batch_mark_remaining_groups_failed(md_t             first_group,
+                                       md_t             group_count,
+                                       dlp_metadata_t** metadata)
+{
+    for (iter_t gc_i = first_group; gc_i < group_count; gc_i++) {
+        DLP_METADATA_SET_ERROR(metadata[gc_i], DLP_CLSC_FAILURE);
+    }
+}
+
 #endif // DLP_GEMM_UTILS_H

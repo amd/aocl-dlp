@@ -1124,21 +1124,24 @@ UalRef::applyPostOperation(Matrix&                                  matrix,
 {
 }
 
-UALError
+std::vector<UALError>
 UalRef::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
 {
-    if (groups.empty()) {
-        return UALError::UAL_FAILURE;
-    }
+    std::vector<UALError> group_status(groups.size(),
+                                       UALError::UAL_NOT_EXECUTED);
 
-    for (auto& group : groups) {
+    for (std::size_t group_index = 0; group_index < groups.size();
+         ++group_index) {
+        auto& group = groups[group_index];
         if (!group.validate()) {
-            return UALError::UAL_FAILURE;
+            group_status[group_index] = UALError::UAL_FAILURE;
+            return group_status;
         }
 
         // Validate group_size - must be positive (0 is invalid)
         if (group.size() <= 0) {
-            return UALError::UAL_FAILURE;
+            group_status[group_index] = UALError::UAL_FAILURE;
+            return group_status;
         }
 
         for (std::size_t i = 0; i < group.A_matrices.size(); ++i) {
@@ -1166,12 +1169,14 @@ UalRef::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
                              group.C_matrices[i]);
             UALError status = plan->execute();
             if (status != UALError::UAL_SUCCESS) {
-                return status;
+                group_status[group_index] = status;
+                return group_status;
             }
         }
+        group_status[group_index] = UALError::UAL_SUCCESS;
     }
 
-    return UALError::UAL_SUCCESS;
+    return group_status;
 }
 
 void
