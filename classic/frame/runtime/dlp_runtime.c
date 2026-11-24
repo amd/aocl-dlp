@@ -182,8 +182,8 @@ dlp_init_threading(void)
     nt = dlp_env_get_int("DLP_NUM_THREADS", -1);
 
     if (jc > 0 || ic > 0) {
-        ic = (ic <= 0) ? 1 : ic;
-        jc = (jc <= 0) ? 1 : jc;
+        ic = (ic <= 0) ? 1 : ((ic > INT32_MAX) ? 1 : ic);
+        jc = (jc <= 0) ? 1 : ((jc > INT32_MAX) ? 1 : jc);
         nt = -1;
     } else if (nt > 0) {
         // It could be the case that ic and jc is initialized to < -1
@@ -361,8 +361,10 @@ dlp_update_threading_priority_order(dlp_rntm_t* rntm)
             // the lib threads and ways have been overridden by the library
             // APIs after init, and should be left as is.
             if (env_jc > 0 || env_ic > 0) {
-                act_ic = (env_ic <= 0) ? 1 : env_ic;
-                act_jc = (env_jc <= 0) ? 1 : env_jc;
+                act_ic = (env_ic <= 0) ? 1
+                                       : ((env_ic > INT32_MAX) ? 1 : env_ic);
+                act_jc = (env_jc <= 0) ? 1
+                                       : ((env_jc > INT32_MAX) ? 1 : env_jc);
                 act_nt = -1;
             } else if (env_nt > 0) {
                 act_nt = env_nt;
@@ -417,9 +419,9 @@ dlp_update_threading_priority_order(dlp_rntm_t* rntm)
     // threads in this scenario and can lead to oversubscription.
     if ((act_nt > 0) || (act_ic > 0) || (act_jc > 0)) {
         if (!dlp_omp_can_create_parallel_team()) {
-            act_nt = -1;
-            act_ic = 1;
-            act_jc = 1;
+            act_nt = 1;
+            act_ic = -1;
+            act_jc = -1;
         }
     }
 #endif
@@ -486,10 +488,10 @@ dlp_thread_set_ways_library(md_t jc, md_t ic)
     // We must ensure that dlp_lib_rntm and dlp_tl_rntm have been initialized
     dlp_init_threading_once();
 
-    if (ic <= 0) {
+    if ((ic <= 0) || (ic > INT32_MAX)) {
         ic = -1;
     }
-    if (jc <= 0) {
+    if ((jc <= 0) || (jc > INT32_MAX)) {
         jc = -1;
     }
 
@@ -515,10 +517,10 @@ dlp_thread_set_ways_local(md_t jc, md_t ic)
 {
     dlp_init_threading_once();
 
-    if (ic <= 0) {
+    if ((ic <= 0) || (ic > INT32_MAX)) {
         ic = -1;
     }
-    if (jc <= 0) {
+    if ((jc <= 0) || (jc > INT32_MAX)) {
         jc = -1;
     }
 

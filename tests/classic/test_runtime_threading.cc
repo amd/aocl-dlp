@@ -55,6 +55,7 @@ extern "C"
 
 #include "threading/dlp_omp_runtime.h"
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -287,6 +288,62 @@ TEST_F(ThreadingAPITest, MixedValidInvalidWays)
     EXPECT_EQ(dlp_thread_get_ic_ways_active(), 1); // Coerced to 1
 }
 
+/**
+ * Test: Ways above INT32_MAX are rejected by the setters
+ * The library ways are packed into two int32_t values, so a value such as
+ * 2^32 + 8 must not wrap around to 8. A rejected way is treated as unset (and
+ * coerced to 1 when the other way is valid), INT32_MAX itself is accepted.
+ */
+TEST_F(ThreadingAPITest, WaysAboveInt32MaxTreatedAsUnset)
+{
+    const bool has_env_ways = isEnvVarDefined("DLP_IC_NT")
+                              || isEnvVarDefined("DLP_JC_NT");
+
+    const md_t over_max = (md_t)INT32_MAX + 1;
+    const md_t wrap_ic = ((md_t)1 << 32) + 8; // Truncates to 8 if not rejected.
+
+    struct SetterCase
+    {
+        const char* name;
+        void (*set_ways)(md_t, md_t);
+        void (*reset_ways)();
+    };
+    const SetterCase setters[] = {
+        { "library", dlp_thread_set_ways_library,
+          []() { dlp_thread_set_ways_library(-1, -1); } },
+        { "local", dlp_thread_set_ways_local,
+          []() { dlp_thread_set_ways_local(-1, -1); } },
+    };
+
+    for (const SetterCase& s : setters) {
+        SCOPED_TRACE(s.name);
+
+        // Boundary value is valid.
+        s.set_ways(INT32_MAX, 1);
+        EXPECT_EQ(dlp_thread_get_jc_ways_active(), INT32_MAX);
+        EXPECT_EQ(dlp_thread_get_ic_ways_active(), 1);
+
+        // Out of range ic, valid jc: ic is treated as unset, not truncated.
+        s.set_ways(4, wrap_ic);
+        EXPECT_EQ(dlp_thread_get_jc_ways_active(), 4);
+        EXPECT_EQ(dlp_thread_get_ic_ways_active(), 1);
+
+        // Out of range jc, valid ic.
+        s.set_ways(over_max, 3);
+        EXPECT_EQ(dlp_thread_get_jc_ways_active(), 1);
+        EXPECT_EQ(dlp_thread_get_ic_ways_active(), 3);
+
+        // Both out of range: ways are unset.
+        s.set_ways(INT64_MAX, over_max);
+        if (!has_env_ways) {
+            EXPECT_EQ(dlp_thread_get_jc_ways_active(), -1);
+            EXPECT_EQ(dlp_thread_get_ic_ways_active(), -1);
+        }
+
+        s.reset_ways();
+    }
+}
+
 // ============================================================================
 // CATEGORY 2: PRECEDENCE ORDER TESTS
 // ============================================================================
@@ -453,9 +510,9 @@ TEST_F(ThreadingOpenMPTest, OMPThreadLocalNumThreadsIndependence)
     // VCOMP cannot honor DLP's requested nested team sizes. The wrapper
     // conservatively serializes DLP's inner team while preserving the
     // thread-local state itself.
-    EXPECT_EQ(observed_values[0], -1);
-    EXPECT_EQ(observed_values[1], -1);
-    EXPECT_EQ(observed_values[2], -1);
+    EXPECT_EQ(observed_values[0], 1);
+    EXPECT_EQ(observed_values[1], 1);
+    EXPECT_EQ(observed_values[2], 1);
 #else
     // Verify thread-local independence
     EXPECT_EQ(observed_values[0], 4);  // Thread 0 set to 4
@@ -496,12 +553,12 @@ TEST_F(ThreadingOpenMPTest, OMPThreadLocalWaysIndependence)
 
 #if DLP_OPENMP_RUNTIME_VCOMP || !DLP_OPENMP_HAS_ACTIVE_LEVELS
     // VCOMP serializes the DLP-controlled inner team to one-way execution.
-    EXPECT_EQ(ic_values[0], 1);
-    EXPECT_EQ(jc_values[0], 1);
-    EXPECT_EQ(ic_values[1], 1);
-    EXPECT_EQ(jc_values[1], 1);
-    EXPECT_EQ(ic_values[2], 1);
-    EXPECT_EQ(jc_values[2], 1);
+    EXPECT_EQ(ic_values[0], -1);
+    EXPECT_EQ(jc_values[0], -1);
+    EXPECT_EQ(ic_values[1], -1);
+    EXPECT_EQ(jc_values[1], -1);
+    EXPECT_EQ(ic_values[2], -1);
+    EXPECT_EQ(jc_values[2], -1);
 #else
     // Verify independence
     EXPECT_EQ(ic_values[0], 4);
@@ -612,9 +669,9 @@ TEST_F(ThreadingOpenMPTest, OMPThreadControlForLibrary)
     EXPECT_EQ(observed_values_omp[1], 12);
     EXPECT_EQ(observed_values_omp[2], 16);
 #if DLP_OPENMP_RUNTIME_VCOMP || !DLP_OPENMP_HAS_ACTIVE_LEVELS
-    EXPECT_EQ(observed_values_dlp[0], -1);
-    EXPECT_EQ(observed_values_dlp[1], -1);
-    EXPECT_EQ(observed_values_dlp[2], -1);
+    EXPECT_EQ(observed_values_dlp[0], 1);
+    EXPECT_EQ(observed_values_dlp[1], 1);
+    EXPECT_EQ(observed_values_dlp[2], 1);
 #else
     EXPECT_EQ(observed_values_dlp[0], observed_values_omp[0]);
     EXPECT_EQ(observed_values_dlp[1], observed_values_omp[1]);
@@ -684,7 +741,7 @@ run_first_dlp_call_inside_then_outside()
 
     const long outside = dlp_thread_get_num_threads_active();
     bool       passed  = team_size.load() == 2 && inside.load() != -2;
-    passed             = passed && inside.load() == -1;
+    passed             = passed && inside.load() == 1;
     passed             = passed && outside > 1;
     std::fprintf(stderr,
                  "DLP_FIRST_CALL inside_then_outside team=%d inside=%ld "
@@ -715,7 +772,7 @@ run_first_dlp_call_outside_then_inside()
     }
 
     passed = passed && team_size.load() == 2 && inside.load() != -2;
-    passed = passed && inside.load() == -1;
+    passed = passed && inside.load() == 1;
     std::fprintf(stderr,
                  "DLP_FIRST_CALL outside_then_inside team=%d inside=%ld "
                  "outside=%ld\n",
@@ -762,3 +819,73 @@ TEST(DlpOpenMPWrapperTest, FirstDlpCallOrderingsAreIndependent)
 }
 
 #endif // DLP_ENABLE_OPENMP
+
+// ============================================================================
+// CATEGORY 5: ENVIRONMENT VARIABLE WAYS RANGE TESTS
+// ============================================================================
+
+namespace {
+
+void
+set_env_var(const char* name, const char* value)
+{
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
+// Runs in a fresh death-test child, so the env vars are set before the first
+// DLP call and are the ones read at init. Exits with success only if the
+// active threading matches the expectation.
+[[noreturn]] void
+run_env_ways_case(const char* ic_env,
+                  const char* jc_env,
+                  const char* nt_env,
+                  long        exp_ic,
+                  long        exp_jc,
+                  long        exp_nt)
+{
+    set_env_var("DLP_IC_NT", ic_env);
+    set_env_var("DLP_JC_NT", jc_env);
+    set_env_var("DLP_NUM_THREADS", nt_env);
+
+    const long ic = (long)dlp_thread_get_ic_ways_active();
+    const long jc = (long)dlp_thread_get_jc_ways_active();
+    const long nt = (long)dlp_thread_get_num_threads_active();
+
+    const bool passed = (ic == exp_ic) && (jc == exp_jc) && (nt == exp_nt);
+    std::fprintf(stderr,
+                 "DLP_ENV_WAYS ic=%ld jc=%ld nt=%ld (expected %ld %ld %ld)\n",
+                 ic, jc, nt, exp_ic, exp_jc, exp_nt);
+    if (passed) {
+        std::fprintf(stderr, "DLP_ENV_WAYS_OK\n");
+    }
+    std::exit(passed ? EXIT_SUCCESS : EXIT_FAILURE);
+}
+
+} // namespace
+
+/**
+ * Test: DLP_IC_NT / DLP_JC_NT above INT32_MAX at init
+ * A way above INT32_MAX is replaced by 1 instead of wrapping around in the
+ * packed library ways. Once an ways env var is set, it owns the decision, so
+ * DLP_NUM_THREADS is not consulted even when the ways are unusable.
+ */
+TEST(DlpEnvWaysRangeTest, WaysAboveInt32MaxAtInit)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+
+    // 2^32 + 4 would truncate to 4 if packed as is.
+    ASSERT_EXIT(run_env_ways_case("4294967300", "4", "-1", 1, 4, -1),
+                ::testing::ExitedWithCode(EXIT_SUCCESS), "DLP_ENV_WAYS_OK");
+    ASSERT_EXIT(run_env_ways_case("3", "2147483648", "-1", 3, 1, -1),
+                ::testing::ExitedWithCode(EXIT_SUCCESS), "DLP_ENV_WAYS_OK");
+    // INT32_MAX is still accepted.
+    ASSERT_EXIT(run_env_ways_case("1", "2147483647", "-1", 1, 2147483647, -1),
+                ::testing::ExitedWithCode(EXIT_SUCCESS), "DLP_ENV_WAYS_OK");
+    // Nothing usable left: single threaded ways, nt is not consulted.
+    ASSERT_EXIT(run_env_ways_case("4294967300", "-1", "8", 1, 1, -1),
+                ::testing::ExitedWithCode(EXIT_SUCCESS), "DLP_ENV_WAYS_OK");
+}

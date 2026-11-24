@@ -46,8 +46,10 @@ DLP_BEGIN_EXTERN_C
  * Three atomic stores (ways, nt, ext_mt) execute independently but form
  * logical transaction because all callers ALWAYS set: nt=-1, ext_mt=FALSE.
  *
- * @param jc JC loop parallelism (outer loop), must be > 0 or will be set to -1
- * @param ic IC loop parallelism (inner loop), must be > 0 or will be set to -1
+ * @param jc JC loop parallelism (outer loop), must be > 0 and <= INT32_MAX or
+ * will be set to -1
+ * @param ic IC loop parallelism (inner loop), must be > 0 and <= INT32_MAX or
+ * will be set to -1
  *
  * @note Setting ways automatically unsets num_threads (mutually exclusive
  * modes)
@@ -62,8 +64,10 @@ dlp_thread_set_ways_library(md_t jc, md_t ic);
  * Sets ways-based parallelism for DLP operations ONLY in the calling thread.
  * Has HIGHEST precedence - overrides library-global and environment settings.
  *
- * @param jc JC loop parallelism (outer loop), must be > 0 or will be set to -1
- * @param ic IC loop parallelism (inner loop), must be > 0 or will be set to -1
+ * @param jc JC loop parallelism (outer loop), must be > 0 and <= INT32_MAX or
+ * will be set to -1
+ * @param ic IC loop parallelism (inner loop), must be > 0 and <= INT32_MAX or
+ * will be set to -1
  *
  * @note Thread-local settings are NOT inherited by spawned threads
  * @note Setting ways automatically unsets num_threads (mutually exclusive)
