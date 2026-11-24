@@ -2579,3 +2579,32 @@ batch_gemm_tests:
   # already provide presubmit coverage of these APIs. Revisit once the batch
   # quant kernels match REF reliably at small shapes.
   # ==========================================================================
+
+  # Minimal sanity test for batch s8s8 sym_quant
+  - name: "batch_s8s8of32_sym_quant"
+    product_type: "cartesian"
+    a_type: "s8"
+    b_type: "s8"
+    c_type: "f32"
+    acc_type: "s32"
+    storage_format: "row_major"
+    m: [32]
+    n: [48]
+    k: [256]
+    alpha: 1
+    beta: 1
+    transA: false
+    transB: false
+    mtagA: "none"
+    mtagB: ["reorder", "none", "pack"]
+    group_size: 2
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "GroupScale"
+          params:
+            a_scale_type: ["f32"]
+            b_scale_type: ["f32"]
+            group_size: ["0", "32", "64"]
+            a_scale_granularity: ["PER_GROUP", "PER_TOKEN"]
+            b_scale_granularity: ["PER_GROUP", "PER_CHANNEL"]

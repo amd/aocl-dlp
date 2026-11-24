@@ -42,6 +42,7 @@
 #include <functional>
 #include <gtest/gtest.h>
 #include <iterator>
+#include <sstream>
 #include <string>
 #if !defined(_WIN32)
 #include <sys/wait.h>
@@ -55,6 +56,10 @@ using namespace dlp::testing::framework::postops;
 using namespace dlp::testing::utils;
 
 constexpr size_t MAX_CONFIGS_PER_TEST_SET = 50000;
+constexpr size_t MAX_MISMATCHES           = 10;
+
+// Global verbosity level (initialized in main() from command-line arguments)
+static VerbosityLevel g_verbosity_level = VerbosityLevel::SILENT;
 
 // Global variable to store configurable YAML file paths. These can be set via
 // command line arguments (one or more -f/--file flags, and/or comma-separated
@@ -612,7 +617,6 @@ configToGroups(const BatchGemmTestConfig& config,
             B.fillRandom(142 + seed_offset);
             C.fillRandom(242 + seed_offset);
 
-            // FIXME: Have to take a decision on reorder outside or inside
             // Apply matrix tags (reorder/pack) based on config
             // Note: reorderA just sets a flag; actual reordering happens in the
             // GEMM call
@@ -2330,6 +2334,76 @@ class BatchGemmYamlTest : public ::testing::TestWithParam<BatchGemmTestConfig>
         ASSERT_NE(ual_ref, nullptr)
             << "Failed to create REF UAL for test: " << config.name;
 
+        // Reorder B through each UAL so the DLP batch call reads a buffer in
+        // the library's reordered layout. Invalid configurations keep the plain
+        // B tagged as reordered so both batch calls still see the rejected
+        // layout.
+        for (std::size_t g = 0; g < dlp_groups.size(); ++g) {
+            if (!config.reorderB_values[g]) {
+                continue;
+            }
+
+            auto& dlp_group = dlp_groups[g];
+            auto& ref_group = ref_groups[g];
+
+            for (std::size_t i = 0; i < dlp_group.B_matrices.size(); ++i) {
+                if (!params_valid) {
+                    dlp_group.B_matrices[i].setReordered(true);
+                    ref_group.B_matrices[i].setReordered(true);
+                    continue;
+                }
+
+                Matrix   B_reordered;
+                UALError dlp_reorder_status = ual_dlp->reorder(
+                    dlp_group.B_matrices[i], B_reordered, config.a_type,
+                    config.b_type, config.c_type, config.acc_type, dlp_group.m,
+                    config.transA_values[g], dlp_group.group_scale.get());
+                if (dlp_reorder_status == UALError::UAL_NOT_SUPPORTED) {
+                    GTEST_SKIP()
+                        << "DLP reorder not supported for this configuration";
+                }
+                if (dlp_reorder_status != UALError::UAL_SUCCESS) {
+                    FAIL() << "DLP reorder of B failed for test: "
+                           << config.name << "\n  Group: " << g
+                           << ", Matrix: " << i;
+                }
+                B_reordered.setPacked(config.packB_values[g]);
+                dlp_group.B_matrices[i] = std::move(B_reordered);
+
+                // For bf16×s4 and bf16×u4, the reference uses row-major B
+                // (original layout); keep B_ref as original so ref sees
+                // non-reordered B.
+                if (config.b_type == MatrixType::s4
+                    || config.b_type == MatrixType::u4) {
+                    continue;
+                }
+
+                Matrix   B_ref_reordered;
+                UALError ref_reorder_status = ual_ref->reorder(
+                    ref_group.B_matrices[i], B_ref_reordered, config.a_type,
+                    config.b_type, config.c_type, config.acc_type, ref_group.m,
+                    config.transA_values[g], ref_group.group_scale.get());
+                if (ref_reorder_status == UALError::UAL_NOT_SUPPORTED) {
+                    GTEST_SKIP()
+                        << "REF reorder not supported for this configuration";
+                }
+                if (ref_reorder_status != UALError::UAL_SUCCESS) {
+                    FAIL() << "REF reorder of B failed for test: "
+                           << config.name << "\n  Group: " << g
+                           << ", Matrix: " << i;
+                }
+                B_ref_reordered.setPacked(false);
+                ref_group.B_matrices[i] = std::move(B_ref_reordered);
+            }
+
+            if (!dlp_group.B_matrices.empty()) {
+                dlp_group.memFormatB =
+                    deduce_mem_format(dlp_group.B_matrices.front());
+                ref_group.memFormatB =
+                    deduce_mem_format(ref_group.B_matrices.front());
+            }
+        }
+
         // Execute DLP implementation
         auto status_dlp = aggregateBatchGemmStatus(
             ual_dlp->batch_gemm(dlp_groups, config.acc_type));
@@ -2386,10 +2460,14 @@ class BatchGemmYamlTest : public ::testing::TestWithParam<BatchGemmTestConfig>
                         // Prepare comparison options
                         MatrixCompareOptions compare_opts =
                             MatrixCompareOptions::Fast();
+                        if (g_verbosity_level >= VerbosityLevel::BASIC) {
+                            compare_opts =
+                                MatrixCompareOptions::Verbose(MAX_MISMATCHES);
+                        }
                         if (config.has_tolerances) {
-                            compare_opts.relToleranceOverride =
+                            compare_opts.relToleranceMultiplier =
                                 config.tolerance_relative;
-                            compare_opts.absToleranceOverride =
+                            compare_opts.absToleranceMultiplier =
                                 config.tolerance_absolute;
                         }
                         compare_opts.treatNaNEqual = config.treat_nan_equal;
@@ -2398,16 +2476,22 @@ class BatchGemmYamlTest : public ::testing::TestWithParam<BatchGemmTestConfig>
                         auto result = dlp_group.C_matrices[i].compare(
                             ref_group.C_matrices[i], compare_opts);
 
-                        EXPECT_TRUE(result.equal)
-                            << "Matrix comparison failed for test: "
-                            << config.name << "\n  Group: " << g
-                            << ", Matrix: " << i
-                            << "\n  Dimensions: m=" << config.m_values[g]
-                            << ", n=" << config.n_values[g]
-                            << ", k=" << config.k_values[g] << "\n"
-                            << FormatCompareResult(result,
-                                                   dlp_group.C_matrices[i],
-                                                   ref_group.C_matrices[i]);
+                        if (!result.equal) {
+                            std::ostringstream detailed_error;
+                            detailed_error
+                                << "Matrix comparison failed for test: "
+                                << config.name << "\n  Group: " << g
+                                << ", Matrix: " << i
+                                << "\n  Dimensions: m=" << config.m_values[g]
+                                << ", n=" << config.n_values[g]
+                                << ", k=" << config.k_values[g] << "\n";
+                            if (g_verbosity_level >= VerbosityLevel::BASIC) {
+                                detailed_error << FormatCompareResult(
+                                    result, dlp_group.C_matrices[i],
+                                    ref_group.C_matrices[i]);
+                            }
+                            ADD_FAILURE() << detailed_error.str();
+                        }
                     }
                 }
             }
@@ -2529,6 +2613,12 @@ main(int argc, char** argv)
         std::cout << "\n" << std::string(60, '=') << std::endl;
         std::cout << "GoogleTest Help:" << std::endl;
         std::cout << std::string(60, '=') << std::endl;
+    }
+
+    // Set verbosity level from command-line arguments
+    g_verbosity_level = parser.getVerbosityLevel();
+    if (g_verbosity_level > VerbosityLevel::SILENT) {
+        std::cout << "Verbosity level: " << g_verbosity_level << std::endl;
     }
 
     // Resolve the YAML configuration file paths. Multiple files may be provided
