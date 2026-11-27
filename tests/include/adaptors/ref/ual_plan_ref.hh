@@ -81,6 +81,15 @@ class RefUalPlan : public IUalPlan
      * @param C The output matrix to apply post-ops to
      */
     void applyPostOps(Matrix& C);
+
+    /**
+     * @brief Terminal GLU: write the raw pre-GLU accumulator to C and the
+     *        folded (M x I) output to the bound D buffer.
+     *
+     * The accumulator is kept in f32; the GLU fold is taken from it, not from
+     * C, so a narrow C type does not round before the fold.
+     */
+    UALError executeTerminalGlu(const Matrix& A, const Matrix& B, Matrix& C);
 };
 
 } // namespace dlp::testing::classic

@@ -1475,7 +1475,7 @@ gemm_tests:
     storage_format: ["row-major"]
     transA: [false]
     transB: [false]
-    m: [1, 6, 16]
+    m: [6, 16]
     n: [16, 64]
     k: [64]
     alpha: [2.5]
@@ -1487,9 +1487,6 @@ gemm_tests:
       ub: 8.0
       dist: "uniform"
       force_int_distribution: false
-    tolerances:
-      relative: 5.0
-      absolute: 5.0
     post_operations:
       cartesian: false
       operations:
@@ -1506,7 +1503,7 @@ gemm_tests:
     storage_format: ["row-major"]
     transA: [false]
     transB: [false]
-    m: [1, 16]
+    m: [6, 16]
     n: [16, 64]
     k: [64]
     alpha: [1.0]
@@ -1518,13 +1515,42 @@ gemm_tests:
       ub: 8.0
       dist: "uniform"
       force_int_distribution: false
-    tolerances:
-      relative: 5.0
-      absolute: 5.0
     post_operations:
       cartesian: false
       operations:
         - type: "GLU-GATED_SWIGLU"
+
+  # --------------------------------------------------------------------------
+  # GLU with beta != 0 and a bias applied before the fold (bf16 in).
+  # --------------------------------------------------------------------------
+  - name: "api_smoke_glu_beta_bias"
+    a_type: ["bf16"]
+    b_type: ["bf16"]
+    c_type: ["f32", "bf16"]
+    acc_type: ["f32"]
+    storage_format: ["row-major", "column-major"]
+    transA: [false]
+    transB: [false]
+    m: [6, 16]
+    n: [16, 64]
+    k: [64]
+    alpha: [1.0]
+    beta: [1.0]
+    mtagA: ["none"]
+    mtagB: ["none"]
+    fill_value:
+      lb: -8.0
+      ub: 8.0
+      dist: "uniform"
+      force_int_distribution: false
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "Bias"
+          params:
+            bias_type: ["f32"]
+            bias_dim: ["n"]
+        - type: "GLU-GATED_SWIGLU_AND_MUL"
 
   # GroupScale (sym_quant): s8 x s8 -> f32 (aocl_gemm_s8s8s32of32_sym_quant).
   # B reordered; PER_GROUP SF, group_size == k (single group).

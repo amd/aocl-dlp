@@ -1566,13 +1566,6 @@ class GemmParameterizedTest : public ::testing::TestWithParam<GemmTestConfig>
 
             // And produce the same results
             C.setK(config_.k);
-            // GLU compares D, not C. Give D the same K so its bf16 tolerance is
-            // K-scaled like C; otherwise D defaults to k_factor=1 and fails at
-            // large K on benign rounding the nonlinear activation amplifies.
-            if (gluTerminal) {
-                D.setK(config_.k);
-                D_ref.setK(config_.k);
-            }
             // Ensure both result matrices have the same packing state for
             // comparison Since packing is an optimization hint that shouldn't
             // affect results
@@ -1617,28 +1610,56 @@ class GemmParameterizedTest : public ::testing::TestWithParam<GemmTestConfig>
                 compare_opts.intTolerance = 1;
             }
 
-            // A terminal (shape-changing) GLU writes its compacted (m x I)
-            // result into the separate D buffer; compare D vs D_ref directly
-            // (fully defined, no scratch tail to mask). All other chains
-            // compare the C output as usual.
-            Matrix& lhs = gluTerminal ? D : C;
-            Matrix& rhs = gluTerminal ? D_ref : C_ref;
-
-            // Detailed comparison with mismatch reporting
-            auto compare_result = lhs.compare(rhs, compare_opts);
-
-            if (!compare_result.equal) {
-                std::ostringstream detailed_error;
-                detailed_error
-                    << "UAL under test and Reference results mismatch for "
-                       "valid parameters:\n"
-                    << printConfigDetails(config_) << "\n";
-
-                if (g_verbosity_level >= VerbosityLevel::BASIC) {
-                    detailed_error
-                        << FormatCompareResult(compare_result, lhs, rhs);
+            // Terminal GLU: the YAML tolerances are multipliers, and with bf16
+            // inputs they cannot fail same-sign values. Use explicit bounds for
+            // C and D. f32 error grows with K, so the f32 absolute bound scales
+            // with K * eps * |alpha| * max|A| * max|B|, with a floor.
+            if (gluTerminal) {
+                const double k       = static_cast<double>(config_.k);
+                const double f32_eps = std::numeric_limits<float>::epsilon();
+                const double amax    = std::max(std::fabs(config_.fill_lb),
+                                                std::fabs(config_.fill_ub));
+                double       rel_tol = 1e-2;
+                double       abs_tol = 1e-2;
+                if (config_.c_type == MatrixType::f32) {
+                    rel_tol = std::max(1e-4, 4.0 * k * f32_eps);
+                    abs_tol = std::max(1e-3, 4.0 * k * f32_eps
+                                                 * std::fabs(config_.alpha)
+                                                 * amax * amax);
+                } else if (config_.c_type == MatrixType::fp16) {
+                    rel_tol = 4e-3;
+                    abs_tol = 4e-3;
                 }
-                FAIL() << detailed_error.str();
+                compare_opts.relToleranceOverride = rel_tol;
+                compare_opts.absToleranceOverride = abs_tol;
+            }
+
+            // C is always compared against the reference C.
+            auto c_result = C.compare(C_ref, compare_opts);
+            if (!c_result.equal) {
+                std::ostringstream c_error;
+                c_error << "UAL under test and Reference C results mismatch "
+                           "for valid parameters:\n"
+                        << printConfigDetails(config_) << "\n";
+                if (g_verbosity_level >= VerbosityLevel::BASIC) {
+                    c_error << FormatCompareResult(c_result, C, C_ref);
+                }
+                ADD_FAILURE() << c_error.str();
+            }
+
+            // Terminal GLU: the compacted (m x I) output in D is checked too.
+            if (gluTerminal) {
+                auto d_result = D.compare(D_ref, compare_opts);
+                if (!d_result.equal) {
+                    std::ostringstream d_error;
+                    d_error << "UAL under test and Reference GLU output (D) "
+                               "mismatch for valid parameters:\n"
+                            << printConfigDetails(config_) << "\n";
+                    if (g_verbosity_level >= VerbosityLevel::BASIC) {
+                        d_error << FormatCompareResult(d_result, D, D_ref);
+                    }
+                    FAIL() << d_error.str();
+                }
             }
         } else {
             // For invalid parameters, both implementations should fail

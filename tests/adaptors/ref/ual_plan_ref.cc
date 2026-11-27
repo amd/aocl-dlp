@@ -47,10 +47,8 @@ namespace dlp::testing::classic {
 namespace {
 
     // Software twin of the kernel's storeHalfWidthResult(): copies the low half
-    // (I = N/2) columns of the f32 source (M x N) into dst, honoring each
-    // matrix's leading dimension and layout. dst's columns [I, N) are left
-    // untouched so they keep their init (matching the DLP half-width store,
-    // which never writes them).
+    // (I = N/2) columns of the f32 source (M x N) into dst (M x I), honoring
+    // each matrix's leading dimension and layout.
     //
     // The f32 source values are converted to dst's element type via
     // convertFrom<>, so this works for any output dtype (f32, bf16, integer).
@@ -125,6 +123,12 @@ RefUalPlan::execute()
     MatrixType outputType = C.getMatrixType();
 
     bool hasPostOps = !m_post_ops.empty();
+
+    // Terminal GLU: C gets the raw pre-GLU accumulator, D the folded output.
+    if (hasPostOps && m_post_ops.back()
+        && isTerminalPostOp(m_post_ops.back()->getType())) {
+        return executeTerminalGlu(A, B, C);
+    }
 
     // Handle WOQ path (bf16×s4, bf16×u4)
     bool isBf16S4Gemm = (aType == MatrixType::bf16 && bType == MatrixType::s4);
@@ -394,41 +398,6 @@ RefUalPlan::execute()
         }
 
         applyPostOps(tempC_f32);
-
-        // A terminal GLU op is shape-changing: it produces only the low
-        // I = N/2 output columns (in tempC_f32's columns [0, I)); columns
-        // [I, N) hold the raw pre-GLU accumulator and are not part of the
-        // result. The compacted low I columns are written to the D buffer
-        // below (never back into C), mirroring the kernel's half-width store.
-        const bool gluTerminal =
-            hasPostOps && !m_post_ops.empty()
-            && isTerminalPostOp(m_post_ops.back()->getType());
-
-        if (gluTerminal) {
-            // Match the non-GLU path: integer outputs truncate the f32 result
-            // before the dtype conversion. Only the low I columns are valid,
-            // but truncating the full buffer is harmless (the tail is unused)
-            // and keeps this in lockstep with the standard conversion.
-            if (isIntegerType(outputType)) {
-                truncateF32ToMicro(
-                    reinterpret_cast<float*>(tempC_f32.getData()),
-                    static_cast<size_t>(tempC_f32.getRows())
-                        * tempC_f32.getCols());
-            }
-            // The compacted (m x I) GLU result goes solely to the caller-owned
-            // D buffer (m_glu_out): copyHalfWidthResult writes the low I
-            // columns of the 2I source into D's [0, I) columns (all of D),
-            // honoring D's layout/leading-dim/dtype. C is left untouched as the
-            // raw 2I workspace -- the harness compares D vs D_ref, never C, so
-            // there is no half-width store into C. A terminal GLU without a
-            // bound D buffer is a harness misconfiguration.
-            if (m_glu_out == nullptr) {
-                return UALError::UAL_FAILURE;
-            }
-            copyHalfWidthResult(tempC_f32, *m_glu_out);
-            return UALError::UAL_SUCCESS;
-        }
-
         if (isIntegerType(outputType)) {
             truncateF32ToMicro(reinterpret_cast<float*>(tempC_f32.getData()),
                                static_cast<size_t>(tempC_f32.getRows())
@@ -633,6 +602,66 @@ RefUalPlan::execute()
         applyPostOps(C);
     }
 
+    return UALError::UAL_SUCCESS;
+}
+
+UALError
+RefUalPlan::executeTerminalGlu(const Matrix& A, const Matrix& B, Matrix& C)
+{
+    // WOQ and quant parameters are not modelled by the plain GEMM below.
+    if (m_woq || m_group_scale || m_a_quant) {
+        return UALError::UAL_NOT_SUPPORTED;
+    }
+    if (m_glu_out == nullptr) {
+        return UALError::UAL_FAILURE;
+    }
+
+    UalRef ualRef;
+    if (!ualRef.checkValidGemmParams(A, B, C, true)) {
+        return UALError::UAL_FAILURE;
+    }
+
+    // Accumulate in f32 so the GLU fold never rounds through a narrow C type.
+    const md_t M = C.getEffectiveRows();
+    const md_t N = C.getEffectiveCols();
+    Matrix     acc(M, N, MatrixType::f32, C.getLayout());
+    if (m_beta != 0.0) {
+        dlp::testing::utils::copyMatrixTo<float>(
+            C, reinterpret_cast<float*>(acc.getData()),
+            acc.getLeadingDimension(), acc.getLayout());
+    } else {
+        std::memset(acc.getData(), 0, acc.getDataSizeBytes());
+    }
+    if (!ualRef.gemm(A, B, acc, m_acc_type, m_alpha, m_beta)) {
+        return UALError::UAL_NO_MATCHING_API;
+    }
+
+    // C receives the full raw pre-GLU accumulator (M x 2I), in C's type.
+    const bool cIsInteger = isIntegerType(C.getMatrixType());
+    if (cIsInteger) {
+        Matrix rawC = acc;
+        truncateF32ToMicro(reinterpret_cast<float*>(rawC.getData()),
+                           static_cast<size_t>(rawC.getRows())
+                               * rawC.getCols());
+        dlp::testing::utils::copyToMatrix<float>(
+            reinterpret_cast<const float*>(rawC.getData()),
+            rawC.getLeadingDimension(), C, rawC.getLayout());
+    } else {
+        dlp::testing::utils::copyToMatrix<float>(
+            reinterpret_cast<const float*>(acc.getData()),
+            acc.getLeadingDimension(), C, acc.getLayout());
+    }
+
+    // D receives the folded (M x I) output: the chain's post-ops, GLU last,
+    // applied to the f32 accumulator; only the low I columns are copied.
+    Matrix folded = acc;
+    applyPostOps(folded);
+    if (cIsInteger) {
+        truncateF32ToMicro(reinterpret_cast<float*>(folded.getData()),
+                           static_cast<size_t>(folded.getRows())
+                               * folded.getCols());
+    }
+    copyHalfWidthResult(folded, *m_glu_out);
     return UALError::UAL_SUCCESS;
 }
 
