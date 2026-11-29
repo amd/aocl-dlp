@@ -39,11 +39,11 @@ set(CMAKE_MINIMUM_REQUIRED_VERSION "3.26")
 
 # Project
 set(PROJECT_NAME "aocl-dlp")
-set(PROJECT_VERSION "6.0.0")
+set(PROJECT_VERSION "6.0.1.1")
 set(PROJECT_VERSION_MAJOR "6")
 set(PROJECT_VERSION_MINOR "0")
-set(PROJECT_VERSION_PATCH "0")
-
+set(PROJECT_VERSION_PATCH "1")
+set(PROJECT_VERSION_INC "1")
 # Set default build type to Release if not specified
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
