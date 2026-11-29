@@ -53,8 +53,8 @@
  *     for GLU), set via glu->d / glu->ld_d. D is logically M x I in C's storage
  *     order: row-major -> ld_d >= I, column-major -> ld_d >= m. out[m][j] lives
  *     at D[m*ld_d + j] (row-major). The kernel writes every element of D.
- *   - The GEMM output C stays an M x 2I workspace (ldc >= 2I) and receives the
- *     raw pre-GLU accumulator; the gated result is read from D, not C.
+ *   - The GEMM output C stays an M x 2I workspace (ldc >= 2I) whose contents
+ *     are unspecified on return; the gated result is read from D, not C.
  *   - Neither variant takes runtime scalars: GATED_SWIGLU is plain
  * SiLU(gate)*up; GATED_SWIGLU_AND_MUL bakes its constants (alpha=1.702,
  * clamp=7.0, +1 bias), so alpha/beta/stor_type are left NULL/DLP_INVALID.
@@ -187,7 +187,7 @@ run_gated_swiglu_and_mul_only(void)
     md->glu->ld_d      = ld_d; // row-major D leading dim (>= I)
 
     // ---- Fused GEMM + GLU ----
-    // D[:, 0:I] = GLU( alpha * A*B + beta*C ); C holds the raw 2I workspace.
+    // D[:, 0:I] = GLU( alpha * A*B + beta*C ); C holds the 2I workspace.
     aocl_gemm_bf16bf16f32of32(order, transa, transb, m, n, k, alpha, A, lda,
                               fmt_a, B, ldb, fmt_b, beta, C, ldc, md);
 

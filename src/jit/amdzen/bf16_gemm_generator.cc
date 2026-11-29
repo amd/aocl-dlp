@@ -362,7 +362,6 @@ template<utils::kernelInstrType KType>
 dlp::jit::jitGeneratorError
 jitGEMMBF16<KType>::storeResult()
 {
-    // Scope-local labels: the GLU path emits storeResult() twice per kernel.
     inLocalLabel();
     mov(regTmpCptr, regCPtr);
     if (c_downscale < DLP_F32) {
@@ -451,7 +450,7 @@ dlp::jit::jitGeneratorError
 jitGEMMBF16<KType>::emitHalfWidthResult(bool colMajor)
 {
     // Halve the 2I tile to I outputs into the caller's D buffer (buf_d) at this
-    // tile's disjoint home; raw 2I already went to C, only on is_last_k. Always
+    // tile's disjoint home, only on is_last_k; C is not written then. Always
     // a row-major store; the axis differs by output layout:
     //   colMajor==false (row-major): MR rows, low I lanes; fringe mask_regs[1].
     //   colMajor==true  (col-major): MR/2 rows, full NR lanes; fringe
@@ -653,13 +652,6 @@ jitGEMMBF16<KType>::generateIrLoop(utils::generatorParams& params)
             + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
     test(regTmp1, regTmp1);
     je(label_store_result, T_NEAR);
-
-    // Pre-fold raw-C store (terminal GLU): on the last K-block store the raw
-    // pre-GLU 2I accumulators to C *before* the fold overwrites them; the fold
-    // then writes the compacted result to D. storeResult() only reads the regs.
-    if (params.storeHalfWidthResults) {
-        RETURN_IF_ERROR(storeResult());
-    }
 
     // Create kernel ops handler if there are post-ops
     std::unique_ptr<gen::kernelOpsHandler<KType>> kernelOpsHandlerPtr;

@@ -83,8 +83,8 @@ class RefUalPlan : public IUalPlan
     void applyPostOps(Matrix& C);
 
     /**
-     * @brief Terminal GLU: write the raw pre-GLU accumulator to C and the
-     *        folded (M x I) output to the bound D buffer.
+     * @brief Terminal GLU: write the folded (M x I) output to the bound D
+     *        buffer. C is only workspace for terminal GLU and is not written.
      *
      * The accumulator is kept in f32; the GLU fold is taken from it, not from
      * C, so a narrow C type does not round before the fold.

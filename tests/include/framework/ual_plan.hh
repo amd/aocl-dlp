@@ -134,7 +134,7 @@ class IUalPlan
     // ─── GLU output buffer D ─────────────────────────────────────
     // A terminal shape-changing GLU folds the 2I-wide accumulator to width I
     // and writes the compacted (m x I) result into this caller-owned buffer D
-    // (C keeps the raw 2I result). The harness owns D and passes it to both the
+    // (C is only 2I workspace). The harness owns D and passes it to both the
     // DLP and REF plans so they can be compared directly. NULL when the chain
     // has no terminal GLU.
     void setGluOutput(Matrix* d) { m_glu_out = d; }

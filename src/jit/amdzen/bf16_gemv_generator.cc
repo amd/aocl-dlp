@@ -940,9 +940,9 @@ jitBF16GEMVN1<KType>::storeHalfWidthResult(int mSize)
     // element (post_op_c_j, p) lives at buf_d + post_op_c_j*elt + p*ld_d*elt,
     // so consecutive results (global index p = post_op_c_i/2 + local) are ld_d
     // apart -- a strided scatter, correct for any ld_d >= m (padded D
-    // included). C keeps the raw 2I partials via the full-width store; only D
-    // receives the GLU result. Called only on is_last_k (storeYValues already
-    // branched).
+    // included). Earlier K-blocks keep the 2I partials in C via the full-width
+    // store; on the last block only D is written. Called only on is_last_k
+    // (storeYValues already branched).
     if (mSize == 1) {
         return dlp::jit::jitGeneratorError::success;
     }
@@ -2093,8 +2093,9 @@ jitBF16GEMVM1<KType>::storeHalfWidthResult(int n_size)
     // M1 is row-major (single row), so this writes each accumulator's low half
     // contiguously into the caller's compacted D buffer at the home column
     // post_op_c_j/2 (row post_op_c_i, m==1 so 0), output-typed (bf16 or f32).
-    // C keeps the raw 2I partials via the full-width store; only D receives the
-    // GLU result. Called only on is_last_k. n_size is compile-time.
+    // Earlier K-blocks keep the 2I partials in C via the full-width store; on
+    // the last block only D is written. Called only on is_last_k. n_size is
+    // compile-time.
     const int n_left   = n_size % simdWidth;
     const int halfLeft = n_left / 2; // de-interleaved fringe result count
     const int eltBytes = (c_downscale < DLP_F32) ? (int)sizeof(bfloat16)

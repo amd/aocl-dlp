@@ -1171,7 +1171,7 @@ class GemmParameterizedTest : public ::testing::TestWithParam<GemmTestConfig>
 
         // A terminal (shape-changing) GLU folds the 2I-wide accumulator to
         // width I and writes the compacted (m x I) result into a separate,
-        // caller-owned D buffer (C keeps the raw 2I result). The harness owns
+        // caller-owned D buffer (C is only 2I workspace). The harness owns
         // D / D_ref, binds them to the DLP / REF plans (setGluOutput), and
         // compares them directly. D's leading dim follows the layout (I for
         // row-major, m for column-major) via the auto (-1) leading dim.
@@ -1612,7 +1612,7 @@ class GemmParameterizedTest : public ::testing::TestWithParam<GemmTestConfig>
 
             // Terminal GLU: the YAML tolerances are multipliers, and with bf16
             // inputs they cannot fail same-sign values. Use explicit bounds for
-            // C and D. f32 error grows with K, so the f32 absolute bound scales
+            // D. f32 error grows with K, so the f32 absolute bound scales
             // with K * eps * |alpha| * max|A| * max|B|, with a floor.
             if (gluTerminal) {
                 const double k       = static_cast<double>(config_.k);
@@ -1634,21 +1634,21 @@ class GemmParameterizedTest : public ::testing::TestWithParam<GemmTestConfig>
                 compare_opts.absToleranceOverride = abs_tol;
             }
 
-            // C is always compared against the reference C.
-            auto c_result = C.compare(C_ref, compare_opts);
-            if (!c_result.equal) {
-                std::ostringstream c_error;
-                c_error << "UAL under test and Reference C results mismatch "
-                           "for valid parameters:\n"
-                        << printConfigDetails(config_) << "\n";
-                if (g_verbosity_level >= VerbosityLevel::BASIC) {
-                    c_error << FormatCompareResult(c_result, C, C_ref);
+            // Terminal GLU writes its result only to D; C is workspace whose
+            // contents are unspecified on return, so it is not compared.
+            if (!gluTerminal) {
+                auto c_result = C.compare(C_ref, compare_opts);
+                if (!c_result.equal) {
+                    std::ostringstream c_error;
+                    c_error << "UAL under test and Reference C results "
+                               "mismatch for valid parameters:\n"
+                            << printConfigDetails(config_) << "\n";
+                    if (g_verbosity_level >= VerbosityLevel::BASIC) {
+                        c_error << FormatCompareResult(c_result, C, C_ref);
+                    }
+                    ADD_FAILURE() << c_error.str();
                 }
-                ADD_FAILURE() << c_error.str();
-            }
-
-            // Terminal GLU: the compacted (m x I) output in D is checked too.
-            if (gluTerminal) {
+            } else {
                 auto d_result = D.compare(D_ref, compare_opts);
                 if (!d_result.equal) {
                     std::ostringstream d_error;

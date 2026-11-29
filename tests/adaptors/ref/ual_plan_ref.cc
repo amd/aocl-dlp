@@ -124,7 +124,7 @@ RefUalPlan::execute()
 
     bool hasPostOps = !m_post_ops.empty();
 
-    // Terminal GLU: C gets the raw pre-GLU accumulator, D the folded output.
+    // Terminal GLU: D gets the folded output; C is workspace and not written.
     if (hasPostOps && m_post_ops.back()
         && isTerminalPostOp(m_post_ops.back()->getType())) {
         return executeTerminalGlu(A, B, C);
@@ -636,27 +636,12 @@ RefUalPlan::executeTerminalGlu(const Matrix& A, const Matrix& B, Matrix& C)
         return UALError::UAL_NO_MATCHING_API;
     }
 
-    // C receives the full raw pre-GLU accumulator (M x 2I), in C's type.
-    const bool cIsInteger = isIntegerType(C.getMatrixType());
-    if (cIsInteger) {
-        Matrix rawC = acc;
-        truncateF32ToMicro(reinterpret_cast<float*>(rawC.getData()),
-                           static_cast<size_t>(rawC.getRows())
-                               * rawC.getCols());
-        dlp::testing::utils::copyToMatrix<float>(
-            reinterpret_cast<const float*>(rawC.getData()),
-            rawC.getLeadingDimension(), C, rawC.getLayout());
-    } else {
-        dlp::testing::utils::copyToMatrix<float>(
-            reinterpret_cast<const float*>(acc.getData()),
-            acc.getLeadingDimension(), C, acc.getLayout());
-    }
-
     // D receives the folded (M x I) output: the chain's post-ops, GLU last,
-    // applied to the f32 accumulator; only the low I columns are copied.
+    // applied to the f32 accumulator; only the low I columns are copied. C is
+    // only workspace for terminal GLU, so it is not written.
     Matrix folded = acc;
     applyPostOps(folded);
-    if (cIsInteger) {
+    if (isIntegerType(C.getMatrixType())) {
         truncateF32ToMicro(reinterpret_cast<float*>(folded.getData()),
                            static_cast<size_t>(folded.getRows())
                                * folded.getCols());

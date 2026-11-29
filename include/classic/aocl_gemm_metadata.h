@@ -476,8 +476,10 @@ typedef struct
  *
  * GLU is a shape-changing, terminal post-op: it folds the `M x 2I` GEMM
  * accumulator (N-axis interleaved `g, u, g, u, ...`) into an `M x I` result.
- * `C` still receives the full raw `M x 2I` accumulator; the folded output is
- * written to the separate, caller-owned `D` buffer (`d`, `ld_d`).
+ * The folded output is written to the separate, caller-owned `D` buffer (`d`,
+ * `ld_d`). `C` does not receive the final result: it serves only as `M x 2I`
+ * workspace for partial accumulation across K-blocks, so its contents are
+ * unspecified on return.
  *
  * Constraints (enforced by the chain validator):
  *   - At most one GLU op per chain, and it must be the last op in the chain.
