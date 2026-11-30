@@ -862,7 +862,6 @@ TEST(GemmStoreEmitterExecution, DestructiveS32ToF32Converts)
         const auto              preservedPtr = frame.p[2];
         const auto              mask         = frame.p[3];
         const auto              stride       = frame.t[0];
-        const auto              immediate    = frame.t[1];
         jit.vmovdqu32(Xbyak::Zmm(0), Xbyak::util::ptr[sourcePtr]);
         jit.kmovw(Xbyak::Opmask(1), mask.cvt32());
         jit.mov(stride, 16 * sizeof(float));

@@ -292,10 +292,6 @@ jitAmdZenFP32::generateAllKernels(const dlp::jit::gemmJitGeneratorContext& jI)
     PREFETCH_C_DIST = (jI.kI).prefetch_c_dist;
     c_downscale     = (jI.kI).c_downscale;
 
-    // Hardcoding the FP32 kernel datatype for now
-    const dlp::kernel_frame::kernelDatatype kdt =
-        dlp::kernel_frame::kernelDatatype::f32f32f32of32;
-
     // Convert kernelInstrPreference to kernelType
     setGeneratorKernelMetaInfo(jI.kI.kInstPref);
 
@@ -751,10 +747,6 @@ jitAmdZenFP32::generateAllKernelsRD(const dlp::jit::gemmJitGeneratorContext& jI)
 
     usingRDKernels = true;
 
-    // Hardcoding the FP32 kernel datatype for now
-    const dlp::kernel_frame::kernelDatatype kdt =
-        dlp::kernel_frame::kernelDatatype::f32f32f32of32;
-
     // Convert kernelInstrPreference to kernelType
     setGeneratorKernelMetaInfo(jI.kI.kInstPref);
 
@@ -904,8 +896,6 @@ jitAmdZenFP32::executeKernel(dlp::kernels::kernelParams* _params)
         params->k_left_sub_iter = (params->k_left) / K_UNROLL;
         params->k_left_sub_left = (params->k_left) % K_UNROLL;
 
-        int full_bands =
-            params->n_left / numElemsPerReg; // Number of complete 8-element
         int partial_elements =
             params->n_left % numElemsPerReg; // Elements in partial band
 
@@ -1211,7 +1201,7 @@ jitAmdZenFP32::executeKernelRD(dlp::kernels::kernelParams* _params)
         // In RD kernels, mask is set for k-dimension.
         setMaskForGEMMLtFringe(params, (params->kLeft % numElemsPerReg));
 
-        int kernel_n_idx = 0, kernel_m_idx = 0;
+        int kernel_n_idx      = 0;
         int elementsToProcess = 0;
 
         // MR and psA are passed as 6 and 6*rs_a respectively from the
@@ -1725,11 +1715,8 @@ jitAmdZenBF16::executeKernel(dlp::kernels::kernelParams* _params)
         float*   cPtr = static_cast<float*>(params->c);
         // Initialize pointers to A and B
         float* c_jr = cPtr;
-        float* c_ir = cPtr;
 
         md_t n              = params->n;
-        md_t m              = params->m;
-        md_t k              = params->k;
         int  nBlockSize     = (n < processBlockSize) ? n : processBlockSize;
         int  nFullpieces    = nBlockSize / numElemsPerReg;
         int  nRemainder     = nBlockSize % numElemsPerReg;
@@ -1823,8 +1810,7 @@ jitAmdZenU8S8::jitAmdZenU8S8()
                          dlp::kernel_frame::kernelDatatype::u8s8s32os8 })
     , mIsaFeaturesRequired({ dlp::cpu_utils::isaFeature::avx512vnni })
     , kType(utils::kernelInstrType::none)
-    , numElemsPerReg(1) // Initializing with 1 to avoid div by zero
-    , numBytesPerElem(1)
+    , numElemsPerReg(1)      // Initializing with 1 to avoid div by zero
     , requiresBPacking(true) // B matrix packing is mandatory for VNNI
     , supportsPostOps(true)  // Integer kernels support post-operations
     , vnniGroupSize(4)       // VNNI groups 4 int8 elements
@@ -2222,15 +2208,11 @@ jitAmdZenU8S8::executeKernel(dlp::kernels::kernelParams* _params)
         params->kLeftmask = (1 << params->kLeftRem) - 1;
 
         uint8_t* aPtr           = static_cast<uint8_t*>(params->a);
-        int8_t*  bPtr           = static_cast<int8_t*>(params->b);
         int32_t* cPtr           = static_cast<int32_t*>(params->c);
         int32_t* c_jr           = cPtr;
-        int32_t* c_ir           = cPtr;
         md_t     og_post_op_c_i = (params->kernelOpsAttr).post_op_c_i;
 
         md_t n = params->n;
-        md_t m = params->m;
-        md_t k = params->k;
 
         md_t nBlockSize  = (n >= processBlockSize) ? processBlockSize : n;
         md_t nFullpieces = nBlockSize / numElemsPerReg;
@@ -2412,9 +2394,6 @@ jitAmdZenS8::generateAllKernels(const dlp::jit::gemmJitGeneratorContext& jI)
     K_UNROLL        = (jI.kI).k_unroll;
     PREFETCH_C_DIST = (jI.kI).prefetch_c_dist;
     c_downscale     = (jI.kI).c_downscale;
-
-    const dlp::kernel_frame::kernelDatatype kdt =
-        dlp::kernel_frame::kernelDatatype::s8s8s32os32;
 
     // Convert kernelInstrPreference to kernelType
     setGeneratorKernelMetaInfo(jI.kI.kInstPref);
@@ -2792,14 +2771,10 @@ jitAmdZenS8::executeKernel(dlp::kernels::kernelParams* _params)
         params->kLeftmask = (1 << params->kLeftRem) - 1;
 
         int8_t*  aPtr = static_cast<int8_t*>(params->a);
-        int8_t*  bPtr = static_cast<int8_t*>(params->b);
         int32_t* cPtr = static_cast<int32_t*>(params->c);
         int32_t* c_jr = cPtr;
-        int32_t* c_ir = cPtr;
 
         md_t n = params->n;
-        md_t m = params->m;
-        md_t k = params->k;
 
         // Update panel stride of A to account for MR rows
         params->psA = MR * params->psA;
@@ -3285,7 +3260,6 @@ jitAmdZenFP16::executeKernel(dlp::kernels::kernelParams* _params)
     params->kLeft   = params->k % K_UNROLL;
 
     dlp::float16* aPtr = static_cast<dlp::float16*>(params->a);
-    dlp::float16* bPtr = static_cast<dlp::float16*>(params->b);
     dlp::float16* cPtr = static_cast<dlp::float16*>(params->c);
     dlp::float16* c_jr = cPtr;
 
@@ -3767,12 +3741,10 @@ jitAmdZenF32FP16::executeKernel(dlp::kernels::kernelParams* _params)
     params->kIterBP = params->k / K_UNROLL;
     params->kLeft   = params->k % K_UNROLL;
 
-    float*        aPtr = static_cast<float*>(params->a);
-    dlp::float16* bPtr = static_cast<dlp::float16*>(params->b);
-    float*        cPtr = static_cast<float*>(params->c);
-    float*        c_jr = cPtr;
+    float* aPtr = static_cast<float*>(params->a);
+    float* cPtr = static_cast<float*>(params->c);
+    float* c_jr = cPtr;
 
-    int  rsB            = params->rsB;
     md_t n              = params->n;
     md_t og_post_op_c_i = (params->kernelOpsAttr).post_op_c_i;
 

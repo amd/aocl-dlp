@@ -476,7 +476,6 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
         md_t lastGroupK     = params->k - (params->nIter - 1) * group_size;
         params->kIterAPLast = lastGroupK / VNNI_CONST;
 
-        int8_t*  bPtr = static_cast<int8_t*>(params->b);
         int32_t* cPtr = static_cast<int32_t*>(params->c);
         int32_t* c_jr = cPtr;
 

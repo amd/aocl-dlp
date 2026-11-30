@@ -370,7 +370,7 @@ DLP_GEMV(float, float, float, f32f32f32of32)
 DLP_GEMM_5LOOP_UNIFIED(float, float, float, float, f32f32f32of32, /* mutable */)
 {
     // Extract operations from bundle into local variables
-    DLP_GEMM_OPS_EXTRACT(ops);
+    dlp_gemm_post_op* post_op_list = ops->post_op_list;
 
     // Handle using DLP_GEMV when m or/and n equal to 1
     if (((m == 1) || (n == 1))
@@ -457,9 +457,6 @@ DLP_GEMM_5LOOP_UNIFIED(float, float, float, float, f32f32f32of32, /* mutable */)
     // Compute the IC loop thread range for the current thread.
     md_t ic_start, ic_end;
     dlp_thread_task_range(&thread_ic, m, MR, FALSE, &ic_start, &ic_end);
-
-    // Update the kernel pointer with right kernel
-    dlp_gemm_rowvar_f32 ker_ptr = (dlp_gemm_rowvar_f32)lcntx->kern_fun_ptr;
 
     if (invokeRD) {
         // RD kernels require A to be row-major and B to be column-major. There

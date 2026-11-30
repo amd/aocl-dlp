@@ -1056,7 +1056,6 @@ inline jitGeneratorError MatOps<utils::kernelInstrType::avx2_ymm_16_reg>::colMaj
     DataType sfDtype, DataType matOpDtype,
     int matRegIdx, int sfRegIdx)
 {
-    using Base = kernelOpsGeneratorX86<utils::kernelInstrType::avx2_ymm_16_reg>;
     using RegType = typename opBase::RegType;
 
     auto* jit = this->jit;
@@ -2015,7 +2014,7 @@ GatedSwiglu<KType>::generateImpl(kernelOpsMetaData& op)
             // intact (applyOp's rotation preserves every row across spill).
             RETURN_IF_ERROR(this->vecPool->applyOp(
                 Swish<KType>::NUM_SCRATCH_NEEDED - 1, nullptr,
-                [this, &sw, alpha, base, nrpr](int reg, const int* s, int) {
+                [&sw, alpha, base, nrpr](int reg, const int* s, int) {
                     if ((((reg - base) / nrpr) & 1) == 0) {
                         int x = s[0], c1 = s[1], c2 = s[2];
                         int r = s[3], r2 = s[4], z = s[5], dn = s[6], q = s[7];

@@ -408,7 +408,7 @@ TransposeGenerator<KType>::TransposeGenerator(Xbyak::CodeGenerator* jit,
         // making sure that ymm0 is unused as it contains the mask array for n
         // dimension.
         if (useMask && mLoop) {
-            int dummy = getScratchReg(); // Remove ymm0 from scratch pool
+            getScratchReg(); // Remove ymm0 from scratch pool
         }
     }
     MR_local              = 0;

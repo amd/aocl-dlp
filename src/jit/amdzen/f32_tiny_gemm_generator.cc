@@ -55,11 +55,13 @@ namespace {
 
 using namespace Xbyak;
 
-constexpr int kFrame   = 520;
-constexpr int kAlpha   = 160;
-constexpr int kBeta    = 164;
-constexpr int kKmask   = 168;
-constexpr int kXmmSave = 320;
+constexpr int kFrame = 520;
+constexpr int kAlpha = 160;
+constexpr int kBeta  = 164;
+constexpr int kKmask = 168;
+// Win64 xmm6-xmm15 save area. kFrame reserves it on every OS; only the
+// Windows prologue and epilogue touch it.
+[[maybe_unused]] constexpr int kXmmSave = 320;
 
 enum Slot
 {

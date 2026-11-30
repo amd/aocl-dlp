@@ -47,16 +47,14 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, uint8_t, float, float, bf16u4f32of32, const)
 {
     (void)rntm; /* Threading handled via thread object, not rntm. */
     // Extract operations from bundle into local variables
-    DLP_GEMM_OPS_EXTRACT(ops);
+    dlp_gemm_post_op* post_op_list = ops->post_op_list;
+    dlp_quant_op_t*   b_quant_op   = ops->b_quant_op;
 
     md_t NC = lcntx->blksz.NC;
     md_t KC = lcntx->blksz.KC;
     md_t MC = lcntx->blksz.MC;
     md_t NR = lcntx->blksz.NR;
     md_t MR = lcntx->blksz.MR;
-
-    md_t group_size = (b_quant_op->group_size == 0) ? k
-                                                    : b_quant_op->group_size;
 
     const int16_t* a_use          = NULL;
     md_t           cs_a_use       = cs_a;

@@ -93,27 +93,21 @@ typedef struct dlp_gemm_ops_bundle_t
     { .post_op_list = NULL, .a_quant_op = NULL, .b_quant_op = NULL }
 
 /**
- * @brief Extract operations from bundle into local non-const variables.
+ * @brief Extract all three bundle operands into local non-const variables.
  *
- * Creates local variables with backward-compatible names, minimizing
- * changes inside rowvar functions.
+ * Declares post_op_list, a_quant_op and b_quant_op. Use it only in a rowvar
+ * function that reads all three, such as the grouped A and B quantization
+ * paths. A function that needs fewer operands should declare only those, so
+ * that the others do not become unused locals:
  *
- * @param ops Pointer to dlp_gemm_ops_bundle_t
- *
- * Performance Note: Compiler will optimize these to direct struct access
- * when possible, resulting in zero overhead.
- *
- * Usage:
  * @code
  * void dlp_gemm_rowvar_XXX(..., const dlp_gemm_ops_bundle_t* ops, ...) {
- *     DLP_GEMM_OPS_EXTRACT(ops);
- *
- *     // Use existing code unchanged:
- *     if (post_op_list != NULL) {
- *         apply_post_ops(..., post_op_list);
- *     }
+ *     dlp_gemm_post_op* post_op_list = ops->post_op_list;
+ *     ...
  * }
  * @endcode
+ *
+ * @param ops Pointer to dlp_gemm_ops_bundle_t
  */
 #define DLP_GEMM_OPS_EXTRACT(ops)                                              \
     dlp_gemm_post_op* post_op_list = (ops)->post_op_list;                      \

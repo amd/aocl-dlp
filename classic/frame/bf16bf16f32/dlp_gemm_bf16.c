@@ -706,8 +706,6 @@ DLP_GEMV_F32_FALLBACK(bfloat16, bfloat16, float, bf16bf16f32of32)
     md_t NC = lcntx->blksz.NC;
     md_t KC = lcntx->blksz.KC;
     md_t MC = lcntx->blksz.MC;
-    md_t NR = lcntx->blksz.NR;
-    md_t MR = lcntx->blksz.MR;
 
     // There is an inherent expectation here that the BF16 and F32 NR are
     // multiples or factors of each other. This is because the BF16 -> F32
@@ -715,9 +713,8 @@ DLP_GEMV_F32_FALLBACK(bfloat16, bfloat16, float, bf16bf16f32of32)
     // packing, and the F32 NR is used for the final converted buffer.
     dlp_gemm_cntx_t* lcntx_og_bf16 =
         dlp_gemm_get_global_cntx_obj(BF16BF16F32OF32);
-    md_t                og_bf16_MR = lcntx_og_bf16->blksz.MR;
-    md_t                og_bf16_NR = lcntx_og_bf16->blksz.NR;
-    AOCL_DLP_MEMORY_TAG f32_mtag_b;
+    md_t og_bf16_MR = lcntx_og_bf16->blksz.MR;
+    md_t og_bf16_NR = lcntx_og_bf16->blksz.NR;
 
     const float* a_use    = NULL;
     md_t         cs_a_use = cs_a;
@@ -931,13 +928,6 @@ DLP_GEMV_F32_FALLBACK(bfloat16, bfloat16, float, bf16bf16f32of32)
                                      cs_b, kc0, nc0, rs_b_use, cs_b_use);
                     b_use = cvt_b_buffer_bf16_f32;
                 }
-                /* DLP_BF16 inputs when converted to DLP_F32, from a re-ordered
-                 or packed form gets back to the original matrix dimensions,
-                 i.e., the block sizes of matrix will not be known while
-                 unpacking/un-reordering. Hence, resetting mtag_b before
-                 calling the kernels to ensure the strides are taken correctly.
-               */
-                f32_mtag_b = UNPACKED;
             }
             post_ops_attr.post_op_c_i    = 0;
             post_ops_attr.post_op_c_j    = jc;
@@ -1331,7 +1321,7 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, bfloat16, float, float, bf16bf16f32of32,
                        /* mutable */)
 {
     // Extract operations from bundle into local variables
-    DLP_GEMM_OPS_EXTRACT(ops);
+    dlp_gemm_post_op* post_op_list = ops->post_op_list;
 
     if (lcntx->kern_fun_ptr == NULL) {
         dlp_gemm_rowvar_f32_fallback_bf16bf16f32of32(

@@ -249,7 +249,6 @@ class jitAmdZenU8S8 : public dlp::jit::gemmJitGenerator
     std::vector<dlp::cpu_utils::isaFeature>        mIsaFeaturesRequired;
     utils::kernelInstrType                         kType;
     int                                            numElemsPerReg;
-    int                                            numBytesPerElem;
 
     void setGeneratorKernelMetaInfo(
         dlp::kernel_frame::kernelInstrPreference kInstPref);

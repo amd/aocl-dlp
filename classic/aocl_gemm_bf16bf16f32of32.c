@@ -225,7 +225,6 @@ aocl_gemm_bf16bf16f32of32(const char      order,
     md_t                cs_c_use       = cs_c;
     AOCL_DLP_MEMORY_TAG mtag_a_use     = mtag_a;
     AOCL_DLP_MEMORY_TAG mtag_b_use     = mtag_b;
-    dlp_trans_t         dlp_transa_use = dlp_transa;
     dlp_trans_t         dlp_transb_use = dlp_transb;
     const bfloat16*     a_use          = a;
     const bfloat16*     b_use          = b;
@@ -240,7 +239,6 @@ aocl_gemm_bf16bf16f32of32(const char      order,
         cs_b_use       = cs_a;
         mtag_a_use     = mtag_b;
         mtag_b_use     = mtag_a;
-        dlp_transa_use = dlp_transb;
         dlp_transb_use = dlp_transa;
         a_use          = b;
         b_use          = a;
@@ -327,11 +325,6 @@ aocl_gemm_bf16bf16f32of32(const char      order,
     // For machines without AVX512BF16, BF16 operations use F32 JIT kernels.
     // Use F32 block sizes (MR=6, NR=16 for AVX2) instead of BF16 block sizes
     // (MR=6, NR=64 for AVX512BF16) to ensure correct kernel generation.
-    // However the bf16 cntx blksz are updated with the f32 cntx blksz, and
-    // needs to be reverted post the JIT kernel init.
-    md_t og_mr_hint = lcntx_l.blksz.MR;
-    md_t og_nr_hint = lcntx_l.blksz.NR;
-    md_t og_kc_hint = lcntx_l.blksz.KC;
 
     // Create copy of mtag variables to handle jit kernel generation for bf16 on
     // architectures without bf16 support.

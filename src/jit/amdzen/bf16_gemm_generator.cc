@@ -145,8 +145,6 @@ template<utils::kernelInstrType KType>
 dlp::jit::jitGeneratorError
 jitGEMMBF16<KType>::kLoopCompute(bool isRemainder, int kUnroll)
 {
-    dlp::jit::jitGeneratorError err = dlp::jit::jitGeneratorError::error;
-
     // Unroll the kernel loop for BF16 VNNI
     // Save A pointer
     for (iter_t i = 0; i < kUnroll; i++) {

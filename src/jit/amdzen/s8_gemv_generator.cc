@@ -1001,7 +1001,6 @@ jitGEMVS8N1<KType>::storeY(int mSize, bool hasPostOps)
     const bool scalar = yFormat == dlp::kernel_frame::storageFormat::rowMajor;
     if (c_downscale != DLP_S32)
         updateCBufferPointers();
-    const int  count     = (mSize + vnniWidth - 1) / vnniWidth;
     const int  valid     = mSize % vnniWidth ? mSize % vnniWidth : vnniWidth;
     const auto storeMask = valid == vnniWidth ? store::StoreMask::none()
                                               : store::StoreMask::opmask(k2);

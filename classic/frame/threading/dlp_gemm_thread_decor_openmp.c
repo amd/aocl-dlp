@@ -514,7 +514,6 @@ batch_dlp_gemm_s32o32_get_threading(md_t             group_size,
         md_t NR      = lcntx->blksz.NR;
         md_t MR      = lcntx->blksz.MR;
         md_t mr_blks = (m + MR - 1) / MR;
-        md_t nr_blks = (n + NR - 1) / NR;
 
         if (n <= NR) {
             (*ic_ways)            = (*n_threads_per_gemm);
@@ -862,7 +861,6 @@ batch_dlp_gemm_bf16bf16f32of32_get_threading(md_t        group_size,
         md_t NR      = lcntx->blksz.NR;
         md_t MR      = lcntx->blksz.MR;
         md_t mr_blks = (m + MR - 1) / MR;
-        md_t nr_blks = (n + NR - 1) / NR;
 
         if (n <= NR) {
             (*ic_ways)            = (*n_threads_per_gemm);

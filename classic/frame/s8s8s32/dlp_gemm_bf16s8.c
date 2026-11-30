@@ -51,7 +51,6 @@ DLP_GEMV3(bfloat16, int8_t, int32_t, bf16s8s32os32)
     (void)mtag_a; /* mtag_a not used in quantized GEMV path. */
     md_t NC = lcntx->blksz.NC;
     md_t KC = lcntx->blksz.KC;
-    md_t MC = lcntx->blksz.MC;
     md_t NR = lcntx->blksz.NR;
 
     // Scale factor parameters for A matrix quantization.
@@ -101,7 +100,6 @@ DLP_GEMV3(bfloat16, int8_t, int32_t, bf16s8s32os32)
     else
         post_ops_attr.buf_downscale = NULL;
 
-    msz_t mem_a_size_req    = 0;
     msz_t mem_b_size_req    = 0;
     msz_t mem_a_s8_size_req = 0;
 
@@ -204,8 +202,6 @@ DLP_GEMV3(bfloat16, int8_t, int32_t, bf16s8s32os32)
         }
     } else {
         // m == 1 case
-        md_t gemm_MR = lcntx->blksz.MR;
-
         md_t jc_start, jc_end;
         thread_jc.n_way   = (thread_jc.n_way == 1) ? (thread->n_threads)
                                                    : (thread_jc.n_way);
@@ -349,7 +345,8 @@ DLP_GEMV3(bfloat16, int8_t, int32_t, bf16s8s32os32)
 DLP_GEMM_5LOOP_UNIFIED(bfloat16, int8_t, int32_t, int32_t, bf16s8s32os32, const)
 {
     // Extract operations from bundle into local variables
-    DLP_GEMM_OPS_EXTRACT(ops);
+    dlp_gemm_post_op* post_op_list = ops->post_op_list;
+    dlp_quant_op_t*   a_quant_op   = ops->a_quant_op;
 
     md_t NC = lcntx->blksz.NC;
     md_t KC = lcntx->blksz.KC;

@@ -510,9 +510,7 @@ dlp::jit::jitGeneratorError
 GemvN1StoreEmitter<KType>::emitBf16Software(const GemvN1StoreRequest& request)
 {
     using dlp::kernel_frame::DataType;
-    const auto& source = request.source.packed;
-    const bool  scalar =
-        request.destination.layout == GemvN1DestinationLayout::rowStrided;
+    const auto&        source    = request.source.packed;
     const int          lsbMask   = request.temps.zmm(0);
     const int          roundBias = request.temps.zmm(1);
     const int          lsb       = request.temps.zmm(2);

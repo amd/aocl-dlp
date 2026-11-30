@@ -216,8 +216,6 @@ template<utils::kernelInstrType KType>
 dlp::jit::jitGeneratorError
 jitGEMMS8<KType>::kLoop(int unroll, bool isVNNIrem)
 {
-    dlp::jit::jitGeneratorError err = dlp::jit::jitGeneratorError::error;
-
     // Unrolling the kernel loop
     for (iter_t u = 0; u < unroll; ++u) {
         // Copy a ptr to another register

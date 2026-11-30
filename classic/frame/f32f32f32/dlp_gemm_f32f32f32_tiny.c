@@ -121,8 +121,6 @@ DLP_GEMV_TINY(float, float, float, f32f32f32of32)
     dlp_clsc_err_t err                         = DLP_CLSC_SUCCESS;
 
     md_t NR = lcntx->blksz.NR;
-    md_t MR = lcntx->blksz.MR;
-    md_t KC = lcntx->blksz.KC;
 
     dlp_gemm_post_op_attr post_ops_attr = { 0 };
     post_ops_attr.c_stor_type           = c_downscale;
@@ -216,21 +214,6 @@ DLP_GEMV_TINY(float, float, float, f32f32f32of32)
         md_t n_sub_updated = 0;
         md_t jc_loop_rem   = 0;
 
-        dlp_gemv_m_one_ker_ft ker_fp;
-
-#ifdef DLP_KERNELS_ZEN4
-        if (dlp_cpuid_is_avx512_supported() == TRUE) {
-            if (dlp_gemm_get_enabled_arch() == DLP_ARCH_ZEN3) {
-                ker_fp = dlp_gemv_m_one_f32f32f32of32_avx512_256;
-            } else {
-                ker_fp = dlp_gemv_m_one_f32f32f32of32;
-            }
-        } else {
-#endif
-            ker_fp = dlp_gemv_m_one_f32f32f32of32_avx2;
-#ifdef DLP_KERNELS_ZEN4
-        }
-#endif
         if (cs_a != 1) {
             msz_t mem_a_size_req = sizeof(float) * k;
             pack_a_buffer_f32f32f32of32 =

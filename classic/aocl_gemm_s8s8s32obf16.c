@@ -186,7 +186,6 @@ aocl_gemm_s8s8s32obf16(const char      order,
     md_t                k_use      = k;
     const int8_t*       a_use      = a;
     const int8_t*       b_use      = b;
-    bfloat16*           c_use      = c;
     md_t                rs_a_use   = rs_a;
     md_t                cs_a_use   = cs_a;
     md_t                rs_b_use   = rs_b;

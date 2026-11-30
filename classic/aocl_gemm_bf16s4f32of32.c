@@ -130,7 +130,6 @@ aocl_gemm_bf16s4f32of32(const char      order,
     dlp_param_map_netlib_to_dlp_trans(transa, &dlp_transa);
     dlp_param_map_netlib_to_dlp_trans(transb, &dlp_transb);
 
-    bool is_row_major    = ((order == 'r') || (order == 'R'));
     bool is_column_major = ((order == 'c') || (order == 'C'));
 
     if (is_column_major == TRUE) {
@@ -345,7 +344,6 @@ aocl_gemm_bf16s4f32obf16(const char      order,
     dlp_param_map_netlib_to_dlp_trans(transa, &dlp_transa);
     dlp_param_map_netlib_to_dlp_trans(transb, &dlp_transb);
 
-    bool is_row_major    = ((order == 'r') || (order == 'R'));
     bool is_column_major = ((order == 'c') || (order == 'C'));
 
     if (is_column_major == TRUE) {

@@ -66,8 +66,6 @@ DLP_GEMV_TINY(bfloat16, bfloat16, float, bf16bf16f32of32)
     md_t      rs_b_use = rs_b;
     md_t      cs_b_use = cs_b;
 
-    md_t MR = lcntx->blksz.MR;
-
     dlp_gemm_post_op_attr post_ops_attr = { 0 };
     post_ops_attr.c_stor_type           = c_downscale;
     post_ops_attr.rs_c_downscale        = rs_c;

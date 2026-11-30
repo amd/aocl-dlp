@@ -131,7 +131,6 @@ aocl_gemm_bf16u4f32_impl(const char        order,
     dlp_param_map_netlib_to_dlp_trans(transa, &dlp_transa);
     dlp_param_map_netlib_to_dlp_trans(transb, &dlp_transb);
 
-    bool is_row_major    = ((order == 'r') || (order == 'R'));
     bool is_column_major = ((order == 'c') || (order == 'C'));
 
     if (is_column_major == TRUE) {

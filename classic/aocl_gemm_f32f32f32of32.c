@@ -411,10 +411,10 @@ aocl_gemm_f32f32f32of32(const char      order,
         // based on storage scheme. These are used for further optimizations
         // like avoiding packing in the required cases.
 
-        md_t                m_tmp = m_use, n_tmp = n_use, k_tmp = k_use;
+        md_t                m_tmp    = m_use;
+        md_t                n_tmp    = n_use;
         const float*        a_tmp    = a_use;
         const float*        b_tmp    = b_use;
-        float*              c_tmp    = c_use;
         md_t                rs_a_tmp = rs_a_use, cs_a_tmp = cs_a_use;
         md_t                rs_b_tmp = rs_b_use, cs_b_tmp = cs_b_use;
         md_t                rs_c_tmp = rs_c_use, cs_c_tmp = cs_c_use;

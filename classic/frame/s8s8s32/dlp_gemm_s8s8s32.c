@@ -315,7 +315,7 @@ DLP_GEMM_5LOOP_UNIFIED(int8_t, int8_t, int32_t, int32_t, s8s8s32o32,
                        /* mutable */)
 {
     // Extract operations from bundle into local variables
-    DLP_GEMM_OPS_EXTRACT(ops);
+    dlp_gemm_post_op* post_op_list = ops->post_op_list;
 
     md_t NC = lcntx->blksz.NC;
     md_t KC = lcntx->blksz.KC;

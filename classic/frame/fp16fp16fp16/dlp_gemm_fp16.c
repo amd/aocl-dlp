@@ -334,7 +334,7 @@ DLP_GEMM_5LOOP_UNIFIED(float16, float16, float16, float16, f16f16f16of16,
                        /* mutable */)
 {
     // Extract operations from bundle into local variables
-    DLP_GEMM_OPS_EXTRACT(ops);
+    dlp_gemm_post_op* post_op_list = ops->post_op_list;
 
     // The of32 JIT post-ops read beta through vbroadcastss + vfmadd231ps,
     // which expects a 32-bit float; on the of16 rail beta stays FP16

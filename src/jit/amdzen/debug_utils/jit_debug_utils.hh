@@ -68,7 +68,8 @@ class jitDebugUtils
             FILE* fp = fopen(fname, "wb+");
             // Failure to dump code is not fatal
             if (fp) {
-                int unused = fwrite(code, code_size, 1, fp);
+                [[maybe_unused]] const size_t written =
+                    fwrite(code, code_size, 1, fp);
                 fclose(fp);
             }
         }
@@ -85,7 +86,11 @@ class jitDebugUtils
 
 #else
 
+// Disabled: the arguments sit in an unevaluated sizeof operand, so locals that
+// only feed the dump still count as used, and no code is generated.
 #define DLP_ENABLE_JIT_DUMP_AND_MONITOR(code, code_size, code_name, m, n,      \
-                                        isLtKernel, index)
+                                        isLtKernel, index)                     \
+    static_cast<void>(sizeof((code), (code_size), (code_name), (m), (n),       \
+                             (isLtKernel), (index)));
 
 #endif

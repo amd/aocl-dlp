@@ -220,8 +220,6 @@ template<utils::kernelInstrType KType>
 dlp::jit::jitGeneratorError
 jitGEMMF32<KType>::kernelUnroll(int unroll)
 {
-    dlp::jit::jitGeneratorError err = dlp::jit::jitGeneratorError::error;
-
     // 3*rsA is needed for the EVEX broadcast path in BroadcastAFMAwithB
     if constexpr (KType == utils::kernelInstrType::avx512_zmm_32_reg) {
         lea(regTmp2, ptr[regRsA + regRsA * 2]);
@@ -1088,11 +1086,10 @@ jitGEMMF32<KType>::scaleBetaRowMajor()
         // Broadcast shift value 16 for BF16→F32 conversion
         vpbroadcastd(RegType(aRegIdx + 1), ptr[rsp + kBF16ShiftOffset]);
 
-        // Calculate BF16 input bytes per register
+        // BF16 input loaded per register (two bytes per F32 lane):
         // For AVX2/AVX512_256: 8 F32 elements → 16 bytes BF16 input (Xmm)
         // For AVX512: 16 F32 elements → 32 bytes BF16 input (Ymm)
-        int nElemsPerReg   = RegBytes / sizeof(float);
-        int bf16InputBytes = nElemsPerReg * sizeof(int16_t);
+        int nElemsPerReg = RegBytes / sizeof(float);
 
         for (iter_t i = 0; i < currentMR; i++) {
             for (iter_t j = 0; j < bFullReg; j++) {

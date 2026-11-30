@@ -59,9 +59,8 @@ DLP_GEMV(float, float16, float, f32f16f32of32)
     const md_t MC = lcntx->blksz.MC;
     const md_t NR = lcntx->blksz.NR;
 
-    const float* a_use    = (const float*)a;
-    md_t         rs_a_use = rs_a;
-    md_t         cs_a_use = cs_a;
+    md_t rs_a_use = rs_a;
+    md_t cs_a_use = cs_a;
 
     float16* b_use    = (float16*)b;
     md_t     rs_b_use = rs_b;
@@ -242,7 +241,7 @@ DLP_GEMV(float, float16, float, f32f16f32of32)
 DLP_GEMM_5LOOP_UNIFIED(float, float16, float, float, f32f16f32of32,
                        /* mutable */)
 {
-    DLP_GEMM_OPS_EXTRACT(ops);
+    dlp_gemm_post_op* post_op_list = ops->post_op_list;
 
     if ((n == 1) || (m == 1)) {
         dlp_gemv_rowvar_f32f16f32of32(
@@ -271,9 +270,7 @@ DLP_GEMM_5LOOP_UNIFIED(float, float16, float, float, f32f16f32of32,
     float* c_use_ic = NULL;
     md_t   rs_c_use = rs_c;
 
-    float*   pack_a_buffer_f32  = NULL;
     float16* pack_b_buffer_fp16 = NULL;
-    msz_t    mem_a_size_req     = 0;
     msz_t    mem_b_size_req     = 0;
     md_t     packb_min_NR       = get_packb_f32f16f32of32_min_NR();
 
