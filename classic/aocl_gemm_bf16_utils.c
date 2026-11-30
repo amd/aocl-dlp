@@ -804,10 +804,11 @@ aocl_get_reorder_buf_size_bf16s4f32of32(const char      order,
     DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_SUCCESS);
 
     // AVX512-BF16 selects the bf16 kernel. The s4 packers that consume this
-    // reorder buffer execute vpmultishiftqb, which needs AVX512-VBMI.
+    // reorder buffer execute vpmultishiftqb (VBMI) and EVEX-YMM ops (VL).
     if ((dlp_cpuid_is_avx512bf16_configured() == FALSE)
-        || (dlp_cpuid_is_avx512vbmi_supported() == FALSE)) {
-        dlp_print_msg(" AVX512_BF16 and AVX512_VBMI are required, "
+        || (dlp_cpuid_is_avx512vbmi_supported() == FALSE)
+        || (dlp_cpuid_is_avx512vl_supported() == FALSE)) {
+        dlp_print_msg(" AVX512_BF16, AVX512_VBMI and AVX512_VL are required, "
                       "cannot perform bf16s4f32 reorder.",
                       __FILE__, __LINE__);
         DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_NOT_SUPPORTED);
@@ -874,10 +875,11 @@ aocl_reorder_bf16s4f32of32(const char      order,
     DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_SUCCESS);
 
     // AVX512-BF16 selects the bf16 kernel. The s4 packers that consume this
-    // reorder buffer execute vpmultishiftqb, which needs AVX512-VBMI.
+    // reorder buffer execute vpmultishiftqb (VBMI) and EVEX-YMM ops (VL).
     if ((dlp_cpuid_is_avx512bf16_configured() == FALSE)
-        || (dlp_cpuid_is_avx512vbmi_supported() == FALSE)) {
-        dlp_print_msg(" AVX512_BF16 and AVX512_VBMI are required, "
+        || (dlp_cpuid_is_avx512vbmi_supported() == FALSE)
+        || (dlp_cpuid_is_avx512vl_supported() == FALSE)) {
+        dlp_print_msg(" AVX512_BF16, AVX512_VBMI and AVX512_VL are required, "
                       "cannot perform bf16s4f32 reorder.",
                       __FILE__, __LINE__);
         DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_NOT_SUPPORTED);

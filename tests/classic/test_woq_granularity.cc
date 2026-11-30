@@ -71,8 +71,10 @@ struct WoqSetup
         sf.stor_type = DLP_F32;
         sf.outer_dim = scale_dim;
 
-        b_quant.quant_op_kind         = DLP_QUANT_OP_DEQUANTIZE;
-        b_quant.src_type              = DLP_BF16;
+        b_quant.quant_op_kind = DLP_QUANT_OP_DEQUANTIZE;
+        // In-kernel bf16s4 JIT requires src_type == DLP_S4; bf16u4 keeps the
+        // classic path when src is DLP_U4. with_zp selects the u4 API helpers.
+        b_quant.src_type              = with_zp ? DLP_U4 : DLP_S4;
         b_quant.dst_type              = DLP_BF16;
         b_quant.group_size            = 0;
         b_quant.dequant_scale_factors = &sf;

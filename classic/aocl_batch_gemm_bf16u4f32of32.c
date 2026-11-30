@@ -47,27 +47,28 @@
 #include "threading/dlp_gemm_thread_decor_openmp.h"
 
 static void
-aocl_batch_gemm_bf16u4f32_impl(const char*      order,
-                               const char*      transa,
-                               const char*      transb,
-                               const md_t*      m,
-                               const md_t*      n,
-                               const md_t*      k,
-                               const float*     alpha,
-                               const bfloat16** a,
-                               const md_t*      lda,
-                               const uint8_t**  b,
-                               const md_t*      ldb,
-                               const float*     beta,
-                               void**           c,
-                               const md_t*      ldc,
-                               const md_t       group_count,
-                               const md_t*      group_size,
-                               const char*      mem_format_a,
-                               const char*      mem_format_b,
-                               dlp_metadata_t** metadata,
-                               const char*      func_name,
-                               DLP_TYPE         c_dtype)
+aocl_batch_gemm_bf16u4f32_impl(const char*       order,
+                               const char*       transa,
+                               const char*       transb,
+                               const md_t*       m,
+                               const md_t*       n,
+                               const md_t*       k,
+                               const float*      alpha,
+                               const bfloat16**  a,
+                               const md_t*       lda,
+                               const uint8_t**   b,
+                               const md_t*       ldb,
+                               const float*      beta,
+                               void**            c,
+                               const md_t*       ldc,
+                               const md_t        group_count,
+                               const md_t*       group_size,
+                               const char*       mem_format_a,
+                               const char*       mem_format_b,
+                               dlp_metadata_t**  metadata,
+                               const char*       func_name,
+                               kernel_datatype_t krnl_dtype,
+                               DLP_TYPE          c_dtype)
 {
     AOCL_DLP_BATCH_GEMM_NULL_ARGS_CHECK(
         func_name, order, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta,
@@ -81,10 +82,12 @@ aocl_batch_gemm_bf16u4f32_impl(const char*      order,
                                 mem_format_a, ldb, mem_format_b, ((float*)beta),
                                 ldc, metadata);
 
-    // packsclb / in-kernel u4 widen use vpmultishiftqb (VBMI). GFNI is s4-only.
+    // packsclb / in-kernel u4 widen use vpmultishiftqb (VBMI).
+    // AVX512-VL is required for EVEX-YMM loads in classic u4 paths.
     if ((dlp_cpuid_is_avx512bf16_configured() == FALSE)
-        || (dlp_cpuid_is_avx512vbmi_supported() == FALSE)) {
-        dlp_print_msg(" AVX512_BF16 and AVX512_VBMI are required, "
+        || (dlp_cpuid_is_avx512vbmi_supported() == FALSE)
+        || (dlp_cpuid_is_avx512vl_supported() == FALSE)) {
+        dlp_print_msg(" AVX512_BF16, AVX512_VBMI and AVX512_VL are required, "
                       "cannot perform bf16u4f32 gemm.",
                       __FILE__, __LINE__);
         for (iter_t gc_i = 0; gc_i < group_count; gc_i++) {
@@ -122,10 +125,13 @@ aocl_batch_gemm_bf16u4f32_impl(const char*      order,
         }
 
         if (metadata[gc_i] == NULL) {
+            // Per-group metadata is required; cannot write error_hndl when the
+            // pointer itself is NULL (void API).
             dlp_print_msg(
                 " Required parameters for WOQ batch GEMM through metadata are "
                 "missing. Exiting..",
                 __FILE__, __LINE__);
+            DLP_METADATA_SET_ERROR(metadata[gc_i], DLP_CLSC_NULL_POINTER);
             goto err_hndl;
         }
 
@@ -133,6 +139,20 @@ aocl_batch_gemm_bf16u4f32_impl(const char*      order,
             metadata[gc_i]->b_quant_op, n[gc_i], k[gc_i], true);
         if (err != DLP_CLSC_SUCCESS) {
             DLP_METADATA_SET_ERROR(metadata[gc_i], err);
+            goto err_hndl;
+        }
+
+        // Batch metadata is per group, shared by every matrix in that group.
+        // group_size[] can mix 1 and >1 across groups; a single glu_d would
+        // overwrite/race when any group has multiple members. Reject GLU for
+        // all group sizes until per-matrix D destinations are supported.
+        if (metadata[gc_i]->glu != NULL) {
+            dlp_print_msg(
+                " GLU is not supported in batch GEMM: metadata (and glu_d) "
+                "are shared by every member of a group, which can overwrite "
+                "results or race under OpenMP. Exiting..",
+                __FILE__, __LINE__);
+            DLP_METADATA_SET_ERROR(metadata[gc_i], DLP_CLSC_NOT_SUPPORTED);
             goto err_hndl;
         }
 
@@ -148,7 +168,7 @@ aocl_batch_gemm_bf16u4f32_impl(const char*      order,
         AOCL_DLP_MEMORY_TAG mtag_a;
         AOCL_DLP_MEMORY_TAG mtag_b;
 
-        dlp_gemm_post_op post_op_list[AOCL_DLP_MAX_POST_OPS];
+        dlp_gemm_post_op post_op_list[AOCL_DLP_MAX_POST_OPS + 1];
         // Convert post op struct to post op linked list format.
         err = dlp_gemm_translate_to_post_ops_list(
             metadata[gc_i], post_op_list, (void*)c[gc_i],
@@ -159,14 +179,16 @@ aocl_batch_gemm_bf16u4f32_impl(const char*      order,
             goto err_hndl;
         }
 
-        // Reject post-ops whose op_code exceeds DLP_CLASSIC_MAX_POST_OP_CODE.
-        // Batch forces in-kernel widen (classic UNPACKED); that path's
-        // post_ops_labels[] only covers codes <= DLP_CLASSIC_MAX_POST_OP_CODE.
-        if (dlp_gemm_post_op_list_has_jit_only_op(post_op_list) == true) {
-            dlp_print_msg(" Requested post-op is not supported in the "
-                          "classic kernel.",
-                          __FILE__, __LINE__);
-            DLP_METADATA_SET_ERROR(metadata[gc_i], DLP_CLSC_NOT_SUPPORTED);
+        md_t term_glu_offset =
+            (metadata[gc_i] != NULL)
+                ? ((metadata[gc_i]->seq_length > 0) ? metadata[gc_i]->seq_length
+                                                    : 0)
+                : 0;
+        err = dlp_gemm_translate_glu_term_op(
+            metadata[gc_i], post_op_list + term_glu_offset, post_op_list,
+            (void*)((order + gc_i)), m[gc_i], n[gc_i]);
+        if (err != DLP_CLSC_SUCCESS) {
+            DLP_METADATA_SET_ERROR(metadata[gc_i], err);
             goto err_hndl;
         }
 
@@ -260,10 +282,38 @@ aocl_batch_gemm_bf16u4f32_impl(const char*      order,
             lcntx_g.blksz.KC =
                 dlp_gemm_align_kc_to_group(lcntx_g.blksz.KC, woq_group_size);
         }
-        // No quant DE on batch yet: force in-kernel widen so the 5-loop takes
-        // the classic UNPACKED path (packed BF16 JIT is single-GEMM only).
-        lcntx_g.dlp_quant_kernel_hndl.nibble_widen_site =
-            DLP_NIBBLE_WIDEN_IN_KERNEL;
+
+        // Same DE + JIT contract as single-GEMM bf16u4. u4 JIT-only (incl.
+        // GLU) forces pre-widen; in-kernel falls back to classic intrinsic.
+        lcntx_g.thread_info.num_threads           = rntm_g.num_threads;
+        lcntx_g.thread_info.ic_ways               = rntm_g.ic_ways;
+        lcntx_g.thread_info.jc_ways               = rntm_g.jc_ways;
+        lcntx_g.dlp_quant_kernel_hndl.kernel_base = NULL;
+        dlp_init_and_get_gemm_quant_kernel_hndl(
+            krnl_dtype, order[gc_i], mtag_a, mtag_b, m_local, n_local, k_local,
+            rs_a, cs_a, rs_b, cs_b, rs_c, cs_c, (void*)&alpha[gc_i],
+            (void*)&beta[gc_i], post_op_list, NULL, metadata[gc_i]->b_quant_op,
+            &lcntx_g, c_dtype);
+        rntm_g.ic_ways = lcntx_g.thread_info.ic_ways;
+        rntm_g.jc_ways = lcntx_g.thread_info.jc_ways;
+
+        if ((lcntx_g.dlp_quant_kernel_hndl.kernel_base == NULL)
+            && (lcntx_g.dlp_quant_kernel_hndl.nibble_widen_site
+                != DLP_NIBBLE_WIDEN_IN_KERNEL)) {
+            DLP_METADATA_SET_ERROR(metadata[gc_i], DLP_CLSC_INVALID_JIT_KERNEL);
+            goto err_hndl;
+        }
+
+        // Intrinsic in-kernel path cannot serve JIT-only ops (incl. GLU).
+        if ((lcntx_g.dlp_quant_kernel_hndl.nibble_widen_site
+             == DLP_NIBBLE_WIDEN_IN_KERNEL)
+            && (dlp_gemm_post_op_list_has_jit_only_op(post_op_list) == true)) {
+            dlp_print_msg(" Requested post-op is not supported in the "
+                          "classic kernel.",
+                          __FILE__, __LINE__);
+            DLP_METADATA_SET_ERROR(metadata[gc_i], DLP_CLSC_NOT_SUPPORTED);
+            goto err_hndl;
+        }
 
         dlp_gemm_ops_bundle_t ops = DLP_GEMM_OPS_BUNDLE_INIT_WOQ(
             metadata[gc_i]->b_quant_op, post_op_list);
@@ -314,7 +364,7 @@ aocl_batch_gemm_bf16u4f32of32(const char*      order,
     aocl_batch_gemm_bf16u4f32_impl(
         order, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, (void**)c,
         ldc, group_count, group_size, mem_format_a, mem_format_b, metadata,
-        "batch_bf16u4f32of32", DLP_F32);
+        "batch_bf16u4f32of32", DLP_KERNEL_BF16U4F32OF32, DLP_F32);
 }
 
 void
@@ -341,5 +391,5 @@ aocl_batch_gemm_bf16u4f32obf16(const char*      order,
     aocl_batch_gemm_bf16u4f32_impl(
         order, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, (void**)c,
         ldc, group_count, group_size, mem_format_a, mem_format_b, metadata,
-        "batch_bf16u4f32obf16", DLP_BF16);
+        "batch_bf16u4f32obf16", DLP_KERNEL_BF16U4F32OBF16, DLP_BF16);
 }

@@ -28,9 +28,9 @@
 
 /*
  * Framework for GEMM with bfloat16 A and signed 4-bit (s4) quantized B
- * (symmetric weight-only quantization). B is dequantized to bf16 via pre-ops
- * (scale only) then the standard bf16*bf16 micro-kernel runs. B must be
- * provided in reordered format.
+ * (symmetric weight-only quantization). Widen site is DE-selected: pre-widen
+ * packs to bf16 then runs BF16 JIT; in-kernel runs jitGEMMBF16S4 on compact
+ * s4. B must be reordered. No classic intrinsic fallback.
  *
  */
 #include "bindings/c_wrappers/capi_kernel_frame_wrappers.h"
@@ -116,6 +116,11 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, int8_t, float, float, bf16s4f32of32, const)
 
     dlp_gemm_fill_woq_pre_op_attr(&pre_ops_attr, b_quant_op, n, k);
 
+    // Terminal shape-changing GLU writes its compacted (m x I) result to the
+    // caller's disjoint D buffer; NULL/0 off the GLU path.
+    post_ops_attr.buf_d = (post_op_list != NULL) ? post_op_list->glu_d : NULL;
+    post_ops_attr.ld_d  = (post_op_list != NULL) ? post_op_list->glu_ld_d : 0;
+
     // Generate thrinfo objects for jc and ic loops from dlp_gemm_thrinfo_t.
     dlp_task_id_t thread_jc;
     dlp_task_id_t thread_ic;
@@ -129,10 +134,9 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, int8_t, float, float, bf16s4f32of32, const)
     md_t ic_start, ic_end;
     dlp_thread_task_range(&thread_ic, m, MR, FALSE, &ic_start, &ic_end);
 
-    // DE-/API-selected widen site owns the frame B path (same idea as s8s4's
-    // in_kernel_widen): in-kernel → classic UNPACKED; pre-widen → PACK_KC +
-    // BF16 JIT. Single-GEMM hard-fails pre-widen when JIT is null; batch
-    // forces IN_KERNEL so it never enters the packed path without a kernel.
+    // DE-/API-selected widen site owns the frame B path: in-kernel → UNPACKED +
+    // jitGEMMBF16S4; pre-widen → PACK_KC + BF16 JIT. Callers hard-fail when
+    // kernel_base is null.
     AOCL_DLP_MEMORY_TAG mtag_b_use =
         (lcntx->dlp_quant_kernel_hndl.nibble_widen_site
          == DLP_NIBBLE_WIDEN_IN_KERNEL)
@@ -387,9 +391,7 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, int8_t, float, float, bf16s4f32of32, const)
                             cs_b_use, 0, 0, (c_use_ic + jr), rs_c_use, 1,
                             (void*)&alpha, (void*)&beta0, post_op_list,
                             post_ops_attr, pre_ops_attr, quant_op_attr);
-                    }
-#if (defined(DLP_KERNELS_ZEN4))
-                    else // mtag_b_use == UNPACKED
+                    } else // mtag_b_use == UNPACKED
                     {
                         int8_t* b_jr = b_reorder + (jr * kc0_updated) / 2;
 
@@ -398,14 +400,16 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, int8_t, float, float, bf16s4f32of32, const)
                         pre_ops_attr.pre_op_b_i = pc;
                         pre_ops_attr.pre_op_b_j =
                             jc_cur_loop + jc_cur_loop_rem + jr;
-                        /* bf16s4f32of32 kernel */
-                        dlp_gemm_rowvar_bf16s4f32of32_6x64m(
-                            mc0, nr0, kc0, a_use, rs_a_use, cs_a_use,
-                            a_block_stride, b_jr, rs_b_use, cs_b_use,
-                            (c_use_ic + jr), rs_c_use, 1, alpha, beta0,
-                            post_op_list, post_ops_attr, pre_ops_attr);
+
+                        /* in-kernel s4 JIT (guaranteed by API hard-fail) */
+                        dlp_execute_gemm_quant_kernel(
+                            &(lcntx->dlp_quant_kernel_hndl), mc0, nr0, kc0,
+                            (void*)a_use, rs_a_use, cs_a_use, a_block_stride,
+                            (void*)b_jr, rs_b_use, cs_b_use, 0, 0,
+                            (void*)(c_use_ic + jr), rs_c_use, 1, (void*)&alpha,
+                            (void*)&beta0, post_op_list, post_ops_attr,
+                            pre_ops_attr, quant_op_attr);
                     }
-#endif
                 }
             }
         }

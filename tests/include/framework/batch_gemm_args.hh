@@ -84,6 +84,11 @@ struct PreparedBatchGemmArgs
     // GroupScale params per group (stored for lifetime management)
     std::vector<std::unique_ptr<GroupScaleParam>> group_scale_per_group;
 
+    // WOQ params per group (stored for lifetime management). Required so
+    // batch_prepare_metadata can setWOQ on cached DlpUalPlan metadata;
+    // without this, prepared bf16s4/u4 dispatches see null b_quant_op.
+    std::vector<std::unique_ptr<WOQParam>> woq_per_group;
+
     // Flag indicating any group has group_scale (for sym_quant dispatch)
     bool has_group_scale = false;
 
@@ -320,6 +325,7 @@ prepare_batch_gemm_args(const std::vector<BatchGroup>& groups,
     out.post_ops.reserve(groups.size());
     out.a_quant_per_group.reserve(groups.size());
     out.group_scale_per_group.reserve(groups.size());
+    out.woq_per_group.reserve(groups.size());
 
     for (const auto& group : groups) {
         for (iter_t i = 0; i < static_cast<md_t>(group.A_matrices.size());
@@ -356,6 +362,13 @@ prepare_batch_gemm_args(const std::vector<BatchGroup>& groups,
             out.has_group_scale = true;
         } else {
             out.group_scale_per_group.push_back(nullptr);
+        }
+
+        // Store WOQ per group (bf16s4/u4 need b_quant_op in cached metadata)
+        if (group.woq) {
+            out.woq_per_group.push_back(std::make_unique<WOQParam>(*group.woq));
+        } else {
+            out.woq_per_group.push_back(nullptr);
         }
     }
 

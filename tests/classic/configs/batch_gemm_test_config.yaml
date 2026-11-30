@@ -2562,22 +2562,350 @@ batch_gemm_tests:
             a_quant_sf_len: ["m"]
 
   # ==========================================================================
+  # Batch WOQ (bf16 x s4 / u4). B must be reordered; DLP reorders via
+  # aocl_reorder_bf16s4*; REF keeps packed. Coverage mirrors single-GEMM
+  # api_smoke_woq_* / path coverage: granularities, group_size, fringes,
+  # GEMV, pre-widen (m>=MC), alpha/beta, of32/obf16, multi-member groups.
+  # ==========================================================================
+
+  # --- s4 of32: scale granularities + shapes (in-kernel + fringe + GEMV) ---
+  - name: "batch_woq_bf16s4_granularity_shapes"
+    product_type: "cartesian"
+    a_type: "bf16"
+    b_type: "s4"
+    c_type: "f32"
+    acc_type: "f32"
+    storage_format: "row_major"
+    # 16x16x32 smoke; 5x17 fringe; 1x64 / 24x1 GEMV; 64x48 NR/MR-ish.
+    m: [1, 5, 16, 24, 64]
+    n: [1, 16, 17, 48, 64]
+    k: [32]
+    alpha: 1.0
+    beta: 0.0
+    transA: false
+    transB: false
+    mtagA: "none"
+    mtagB: "reorder"
+    group_size: 2
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_GROUP", "PER_CHANNEL", "PER_TENSOR"]
+
+  # --- s4 of32: WOQ group_size (even; PER_GROUP scales) ---
+  - name: "batch_woq_bf16s4_group_scale"
+    product_type: "cartesian"
+    a_type: "bf16"
+    b_type: "s4"
+    c_type: "f32"
+    acc_type: "f32"
+    storage_format: "row_major"
+    m: [12, 32]
+    n: [32, 48]
+    k: [48]
+    alpha: 1.0
+    beta: 0.0
+    transA: false
+    transB: false
+    mtagA: "none"
+    mtagB: "reorder"
+    group_size: 2
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_GROUP", "PER_CHANNEL"]
+            group_size: ["16"]
+
+  # --- s4 of32: pre-widen (m >= MC=144) ---
+  - name: "batch_woq_bf16s4_prewiden"
+    product_type: "cartesian"
+    a_type: "bf16"
+    b_type: "s4"
+    c_type: "f32"
+    acc_type: "f32"
+    storage_format: "row_major"
+    m: [144, 160]
+    n: [32, 64]
+    k: [32]
+    alpha: 1.0
+    beta: 0.0
+    transA: false
+    transB: false
+    mtagA: "none"
+    mtagB: "reorder"
+    group_size: 2
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+
+  # --- s4 of32: alpha / beta ---
+  - name: "batch_woq_bf16s4_alpha_beta"
+    product_type: "cartesian"
+    a_type: "bf16"
+    b_type: "s4"
+    c_type: "f32"
+    acc_type: "f32"
+    storage_format: "row_major"
+    m: [18]
+    n: [48]
+    k: [32]
+    alpha: [0.5, 1.0, 2.0]
+    beta: [0.0, 0.5, 1.0]
+    transA: false
+    transB: false
+    mtagA: "none"
+    mtagB: "reorder"
+    group_size: 2
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+
+  # --- s4 obf16 ---
+  - name: "batch_woq_bf16s4_out_bf16"
+    product_type: "cartesian"
+    a_type: "bf16"
+    b_type: "s4"
+    c_type: "bf16"
+    acc_type: "f32"
+    storage_format: "row_major"
+    m: [5, 16, 144]
+    n: [17, 32, 64]
+    k: [32]
+    alpha: 1.0
+    beta: 0.0
+    transA: false
+    transB: false
+    mtagA: "none"
+    mtagB: "reorder"
+    group_size: 2
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_GROUP", "PER_CHANNEL", "PER_TENSOR"]
+
+  # --- u4 of32 asym: granularity + shapes ---
+  - name: "batch_woq_bf16u4_asym_granularity_shapes"
+    product_type: "cartesian"
+    a_type: "bf16"
+    b_type: "u4"
+    c_type: "f32"
+    acc_type: "f32"
+    storage_format: "row_major"
+    m: [1, 5, 16, 24, 64]
+    n: [1, 16, 17, 48, 64]
+    k: [32]
+    alpha: 1.0
+    beta: 0.0
+    transA: false
+    transB: false
+    mtagA: "none"
+    mtagB: "reorder"
+    group_size: 2
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_GROUP", "PER_CHANNEL", "PER_TENSOR"]
+            b_zp_type: ["s8"]
+            b_zp_granularity: ["PER_GROUP", "PER_CHANNEL", "PER_TENSOR"]
+
+  # --- u4 of32: pre-widen ---
+  - name: "batch_woq_bf16u4_asym_prewiden"
+    product_type: "cartesian"
+    a_type: "bf16"
+    b_type: "u4"
+    c_type: "f32"
+    acc_type: "f32"
+    storage_format: "row_major"
+    m: [144, 160]
+    n: [32, 64]
+    k: [32]
+    alpha: 1.0
+    beta: 0.0
+    transA: false
+    transB: false
+    mtagA: "none"
+    mtagB: "reorder"
+    group_size: 2
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+            b_zp_type: ["s8"]
+            b_zp_granularity: ["PER_CHANNEL"]
+
+  # --- u4 of32: group_size + bf16 zp variant ---
+  - name: "batch_woq_bf16u4_asym_group"
+    product_type: "cartesian"
+    a_type: "bf16"
+    b_type: "u4"
+    c_type: "f32"
+    acc_type: "f32"
+    storage_format: "row_major"
+    m: [12, 32]
+    n: [32]
+    k: [48]
+    alpha: 1.0
+    beta: 0.0
+    transA: false
+    transB: false
+    mtagA: "none"
+    mtagB: "reorder"
+    group_size: 2
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_GROUP", "PER_CHANNEL"]
+            b_zp_type: ["s8", "bf16"]
+            b_zp_granularity: ["PER_GROUP", "PER_CHANNEL"]
+            group_size: ["16"]
+
+  # --- u4 obf16 ---
+  - name: "batch_woq_bf16u4_out_bf16_asym"
+    product_type: "cartesian"
+    a_type: "bf16"
+    b_type: "u4"
+    c_type: "bf16"
+    acc_type: "f32"
+    storage_format: "row_major"
+    m: [5, 16, 144]
+    n: [17, 32, 64]
+    k: [32]
+    alpha: 1.0
+    beta: 0.0
+    transA: false
+    transB: false
+    mtagA: "none"
+    mtagB: "reorder"
+    group_size: 2
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+            b_zp_type: ["s8"]
+            b_zp_granularity: ["PER_CHANNEL"]
+
+  # --- multi-group batch (two groups, different dims) ---
+  - name: "batch_woq_bf16s4_multi_group"
+    product_type: "simple"
+    a_type: ["bf16", "bf16"]
+    b_type: ["s4", "s4"]
+    c_type: ["f32", "f32"]
+    acc_type: ["f32", "f32"]
+    storage_format: ["row_major", "row_major"]
+    m: [16, 144]
+    n: [32, 48]
+    k: [32, 32]
+    alpha: [1.0, 1.0]
+    beta: [0.0, 0.0]
+    transA: [false, false]
+    transB: [false, false]
+    mtagA: ["none", "none"]
+    mtagB: ["reorder", "reorder"]
+    group_size: [2, 1]
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+
+  - name: "batch_woq_bf16u4_multi_group"
+    product_type: "simple"
+    a_type: ["bf16", "bf16"]
+    b_type: ["u4", "u4"]
+    c_type: ["f32", "f32"]
+    acc_type: ["f32", "f32"]
+    storage_format: ["row_major", "row_major"]
+    m: [16, 144]
+    n: [32, 48]
+    k: [32, 32]
+    alpha: [1.0, 1.0]
+    beta: [0.0, 0.0]
+    transA: [false, false]
+    transB: [false, false]
+    mtagA: ["none", "none"]
+    mtagB: ["reorder", "reorder"]
+    group_size: [2, 1]
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+            b_zp_type: ["s8"]
+            b_zp_granularity: ["PER_CHANNEL"]
+
+  # ==========================================================================
   # INTENTIONALLY EXCLUDED FROM PRESUBMIT (documented coverage gaps):
   #
-  #  * Batch WOQ            : bf16 x s4 (aocl_batch_gemm_bf16s4f32of32*)
-  #                           bf16 x u4 (aocl_batch_gemm_bf16u4f32of32*)
-  #  * Batch sym_quant      : s8 x s8  (aocl_batch_gemm_s8s8s32of32_sym_quant /
-  #                           obf16_sym_quant)  -- a.k.a. GroupScale in batch mode
+  #  * Batch sym_quant : s8 x s8 (aocl_batch_gemm_s8s8s32of32_sym_quant /
+  #                      obf16_sym_quant) -- GroupScale in batch mode
   #
-  # These batch quant paths are omitted on purpose: their batch DLP-vs-REF
-  # numerical match is fragile at the tiny presubmit shapes (e.g. the batch WOQ
-  # s4 case is SKIPPED and the u4-asym case mismatches), which would make the
-  # must-pass presubmit gate flaky. They ARE exercised by the nightly / weekly
-  # quantization configs (gemm_test_config_quantization*.yaml), and the
-  # equivalent SINGLE-GEMM smoke cases in gemm_test_config.yaml
-  # (api_smoke_woq_bf16s4 / _bf16u4_asym / _out_bf16*, api_smoke_groupscale_s8s8)
-  # already provide presubmit coverage of these APIs. Revisit once the batch
-  # quant kernels match REF reliably at small shapes.
+  # Batch WOQ coverage lives in batch_woq_bf16{s4,u4}_* above.
   # ==========================================================================
 
   # Minimal sanity test for batch s8s8 sym_quant

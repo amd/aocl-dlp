@@ -122,19 +122,22 @@ RefUalPlan::execute()
     MatrixType bType      = B.getMatrixType();
     MatrixType outputType = C.getMatrixType();
 
-    bool hasPostOps = !m_post_ops.empty();
+    bool hasPostOps  = !m_post_ops.empty();
+    bool gluTerminal = hasPostOps && m_post_ops.back()
+                       && isTerminalPostOp(m_post_ops.back()->getType());
+
+    bool isBf16S4Gemm = (aType == MatrixType::bf16 && bType == MatrixType::s4);
+    bool isBf16U4Gemm = (aType == MatrixType::bf16 && bType == MatrixType::u4);
+    bool isWoqGemm    = (isBf16S4Gemm || isBf16U4Gemm) && m_woq;
 
     // Terminal GLU: D gets the folded output; C is workspace and not written.
-    if (hasPostOps && m_post_ops.back()
-        && isTerminalPostOp(m_post_ops.back()->getType())) {
+    // WOQ computes its own accumulator below and folds it the same way.
+    if (gluTerminal && !isWoqGemm) {
         return executeTerminalGlu(A, B, C);
     }
 
     // Handle WOQ path (bf16×s4, bf16×u4)
-    bool isBf16S4Gemm = (aType == MatrixType::bf16 && bType == MatrixType::s4);
-    bool isBf16U4Gemm = (aType == MatrixType::bf16 && bType == MatrixType::u4);
-
-    if ((isBf16S4Gemm || isBf16U4Gemm) && m_woq) {
+    if (isWoqGemm) {
         md_t k          = A.getEffectiveCols();
         md_t group_size = m_woq->getGroupSize();
 
@@ -243,7 +246,12 @@ RefUalPlan::execute()
                 group_size, b_scale_dim, b_zp_dim);
         }
 
+        if (gluTerminal) {
+            return emitTerminalGlu(tempC_f32, C);
+        }
+
         applyPostOps(tempC_f32);
+
         if (hasPostOps && isIntegerType(outputType)) {
             truncateF32ToMicro(reinterpret_cast<float*>(tempC_f32.getData()),
                                static_cast<size_t>(tempC_f32.getRows())
@@ -612,9 +620,6 @@ RefUalPlan::executeTerminalGlu(const Matrix& A, const Matrix& B, Matrix& C)
     if (m_woq || m_group_scale || m_a_quant) {
         return UALError::UAL_NOT_SUPPORTED;
     }
-    if (m_glu_out == nullptr) {
-        return UALError::UAL_FAILURE;
-    }
 
     UalRef ualRef;
     if (!ualRef.checkValidGemmParams(A, B, C, true)) {
@@ -634,6 +639,15 @@ RefUalPlan::executeTerminalGlu(const Matrix& A, const Matrix& B, Matrix& C)
     }
     if (!ualRef.gemm(A, B, acc, m_acc_type, m_alpha, m_beta)) {
         return UALError::UAL_NO_MATCHING_API;
+    }
+    return emitTerminalGlu(acc, C);
+}
+
+UALError
+RefUalPlan::emitTerminalGlu(const Matrix& acc, Matrix& C)
+{
+    if (m_glu_out == nullptr) {
+        return UALError::UAL_FAILURE;
     }
 
     // D receives the folded (M x I) output: the chain's post-ops, GLU last,

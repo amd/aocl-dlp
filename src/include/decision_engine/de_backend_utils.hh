@@ -525,8 +525,23 @@ class gemmDEBackendUtils
 
         dlp_quant_op_t*            b_pqo  = b_quant_op;
         kernel_frame::opQuantInfo* bQuant = &qKI.bQuant;
-        bQuant->src_type = (kernel_frame::DataType)b_pqo->src_type;
-        bQuant->dst_type = (kernel_frame::DataType)b_pqo->dst_type;
+        // B nibble type is fixed by the WOQ API (k_dtype), not by
+        // b_quant_op->src_type. Callers (and reorder) often leave that as
+        // DLP_BF16; the in-kernel JIT keys on s4 vs u4 here.
+        switch (k_dtype) {
+            case kernel_frame::kernelDatatype::bf16s4f32of32:
+            case kernel_frame::kernelDatatype::bf16s4f32obf16:
+                bQuant->src_type = kernel_frame::DataType::s4;
+                break;
+            case kernel_frame::kernelDatatype::bf16u4f32of32:
+            case kernel_frame::kernelDatatype::bf16u4f32obf16:
+                bQuant->src_type = kernel_frame::DataType::u4;
+                break;
+            default:
+                bQuant->src_type = (kernel_frame::DataType)b_pqo->src_type;
+                break;
+        }
+        bQuant->dst_type = kernel_frame::DataType::bf16;
         bQuant->mode     = kernel_frame::opQuantMode::ready;
         bQuant->scale.storeDt =
             (kernel_frame::DataType)b_pqo->dequant_scale_factors->stor_type;

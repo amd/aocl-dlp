@@ -260,11 +260,18 @@ jitGEMMBF16<KType>::scaleBeta()
     // k > KC even when beta = 0. Hence, broadcasting beta and checking if
     // it is actually zero during run-time. This conforms to the standard of
     // avoiding accesses to C when beta = 0.
+    // vucomiss sets ZF for unordered as well as equality, so a bare je would
+    // treat NaN beta as zero and drop beta*C (finite alpha*A*B). jp filters
+    // unordered; only ordered equality to zero skips the load — matching the
+    // classic intrinsic beta != 0 test. Required for WOQ pre-widen (s4/u4
+    // batch and single) which delegates here.
     int scratchRegIdx = aRegIdx + 1;
     vxorps(RegType(scratchRegIdx), RegType(scratchRegIdx),
            RegType(scratchRegIdx));
     vucomiss(Xbyak::Xmm(betaRegIdx), Xbyak::Xmm(scratchRegIdx));
+    jp("BETAOP_SCALE", T_NEAR);
     je("BETAOP_END", T_NEAR);
+    L("BETAOP_SCALE");
 
     mov(regTmpCptr, regCPtr);
     if (c_downscale < DLP_F32) {

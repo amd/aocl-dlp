@@ -90,6 +90,16 @@ class RefUalPlan : public IUalPlan
      * C, so a narrow C type does not round before the fold.
      */
     UALError executeTerminalGlu(const Matrix& A, const Matrix& B, Matrix& C);
+
+    /**
+     * @brief Terminal GLU output from a finished f32 accumulator (M x 2I):
+     *        post-op chain (GLU last) folded into the bound D buffer. C is
+     *        not written.
+     *
+     * Shared by every path that computes its own accumulator (plain GEMM in
+     * executeTerminalGlu, WOQ in execute).
+     */
+    UALError emitTerminalGlu(const Matrix& acc, Matrix& C);
 };
 
 } // namespace dlp::testing::classic

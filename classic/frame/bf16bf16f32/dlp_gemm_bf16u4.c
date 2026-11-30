@@ -116,6 +116,11 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, uint8_t, float, float, bf16u4f32of32, const)
 
     dlp_gemm_fill_woq_pre_op_attr(&pre_ops_attr, b_quant_op, n, k);
 
+    // Terminal shape-changing GLU writes its compacted (m x I) result to the
+    // caller's disjoint D buffer; NULL/0 off the GLU path.
+    post_ops_attr.buf_d = (post_op_list != NULL) ? post_op_list->glu_d : NULL;
+    post_ops_attr.ld_d  = (post_op_list != NULL) ? post_op_list->glu_ld_d : 0;
+
     // Generate thrinfo objects for jc and ic loops from dlp_gemm_thrinfo_t.
     dlp_task_id_t thread_jc;
     dlp_task_id_t thread_ic;

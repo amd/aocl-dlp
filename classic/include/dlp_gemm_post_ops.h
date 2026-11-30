@@ -37,9 +37,11 @@ struct dlp_gemm_pre_op_attr_t;
 
 /* Terminal GLU op (GatedSwiglu / GatedSwigluAndMul) translator. This should
  * be the last node in the post-op list, and its expected post_op_list[last]
- * is passed to this function. The GLU op is shape-changing (2I -> I) only
- * supported on BF16 GEMM APIs, and only when the AVX512-BF16 instruction set
- * is available. It is not supported on BF16 F32 fallback path.
+ * is passed to this function. The GLU op is shape-changing (2I -> I) and is
+ * supported on plain BF16 GEMM and WOQ bf16s4/u4 single + batch GEMM when the
+ * AVX512-BF16 JIT half-width store is available (pre-widen for u4; s4 may use
+ * either widen site via JIT). It is not supported on the BF16 F32 fallback
+ * path or the classic intrinsic in-kernel u4 path.
  * There is this expectation that glu stor buffer info is part of the
  * first node in the post-op list for O(1) lookup of GLU buffer. Note that
  * post_op_list_start is the start node. */

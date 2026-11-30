@@ -107,6 +107,12 @@ dlp_cpuid_is_avx512bf16_supported(void);
 bool
 dlp_cpuid_is_avx512vbmi_supported(void);
 
+// API to check if AVX512_VL is supported. EVEX encodings of 128/256-bit
+// AVX-512 ops need this bit. bf16s4/u4 WOQ (pre-widen + in-kernel) requires
+// it on top of BF16+VBMI.
+bool
+dlp_cpuid_is_avx512vl_supported(void);
+
 // API to check if GFNI is supported. vgf2p8affineqb needs this bit.
 // It is independent of AVX512_BF16 and AVX512_VBMI.
 bool

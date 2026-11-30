@@ -34,15 +34,6 @@
 #include "classic/dlp_simd_casts.h"
 #include "dlp_gemm_f32_kern_macros.h"
 
-/*
-input:__m512i containing 64 int8 elements
-output: two __m512 containing 16 f32 elements
-*/
-#define CVT_INT8_F32_SCAL_16(in, idx, scale_reg)                               \
-    (_mm512_mul_ps(_mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(                    \
-                       _mm512_extracti32x4_epi32(in, idx))),                   \
-                   scale_reg))
-
 void
 dlp_packsclb_nr48_bf16s4f32of32(bfloat16*            packb_bf16,
                                 const int8_t*        b,
@@ -50,6 +41,7 @@ dlp_packsclb_nr48_bf16s4f32of32(bfloat16*            packb_bf16,
                                 bool                 signed_upscale,
                                 dlp_gemm_pre_op_attr pre_ops_attr)
 {
+    (void)signed_upscale; // signed s4 via F32 LUT (no GFNI)
     md_t NR = 48;
 
     md_t pre_op_off = pre_ops_attr.pre_op_b_j;
@@ -69,6 +61,8 @@ dlp_packsclb_nr48_bf16s4f32of32(bfloat16*            packb_bf16,
 
     MULTISHIFT_32BIT_8_INT4_IDX_64ELEM(shift_idx_64);
 
+    CREATE_S4_NIBBLE_F32_LUT(lut_s4);
+
     mask_scale1 =
         _mm512_set_epi32(0x17, 0x07, 0x16, 0x06, 0x15, 0x05, 0x14, 0x04, 0x13,
                          0x03, 0x12, 0x02, 0x11, 0x01, 0x10, 0x00);
@@ -76,8 +70,6 @@ dlp_packsclb_nr48_bf16s4f32of32(bfloat16*            packb_bf16,
     mask_scale2 =
         _mm512_set_epi32(0x1F, 0x0F, 0x1E, 0x0E, 0x1D, 0x0D, 0x1C, 0x0C, 0x1B,
                          0x0B, 0x1A, 0x0A, 0x19, 0x09, 0x18, 0x08);
-
-    __m512i sign_comp = _mm512_set1_epi8(0x08);
 
     int8_t*   b_group;
     bfloat16* packb_group;
@@ -108,11 +100,11 @@ dlp_packsclb_nr48_bf16s4f32of32(bfloat16*            packb_bf16,
                                        + pre_op_off + 32);
             } else {
                 // load and convert scale factor vectors to DLP_F32 type
-                zmm4 = CVT_BF16_F32_INT_SHIFT(_mm256_loadu_epi16(
+                zmm4 = CVT_BF16_F32_INT_SHIFT(LOADU_YMM_EPI16(
                     (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off));
-                zmm6 = CVT_BF16_F32_INT_SHIFT(_mm256_loadu_epi16(
+                zmm6 = CVT_BF16_F32_INT_SHIFT(LOADU_YMM_EPI16(
                     (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off + 16));
-                zmm8 = CVT_BF16_F32_INT_SHIFT(_mm256_loadu_epi16(
+                zmm8 = CVT_BF16_F32_INT_SHIFT(LOADU_YMM_EPI16(
                     (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off + 32));
             }
 
@@ -152,23 +144,23 @@ dlp_packsclb_nr48_bf16s4f32of32(bfloat16*            packb_bf16,
             ymm0 =
                 _mm256_loadu_si256((__m256i const*)(b_group + (kr * NR) / 2));
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                               sign_comp, signed_upscale);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-            zmm0 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
+            zmm0 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
 
-            zmm1 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 3, zmm7),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 2, zmm6));
+            zmm1 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 3, zmm7, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 2, zmm6, lut_s4));
 
-            ymm1 =
-                _mm256_maskz_loadu_epi8(0xFFFF, (b_group + (kr * NR + 64) / 2));
+            ymm1 = LOADU_YMM_EPI8_MASKZ(0xFFFF, (b_group + (kr * NR + 64) / 2));
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm1, zmm15, shift_idx_64,
-                                               sign_comp, signed_upscale);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm1, zmm15, shift_idx_64);
 
-            zmm2 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm15, 1, zmm9),
-                                       CVT_INT8_F32_SCAL_16(zmm15, 0, zmm8));
+            zmm2 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm15, 1, zmm9, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm15, 0, zmm8, lut_s4));
 
             // store to pack_b buffer
             _mm512_storeu_si512(packb_group + ((kr + 0) * NR),
@@ -187,21 +179,22 @@ dlp_packsclb_nr48_bf16s4f32of32(bfloat16*            packb_bf16,
         // need not be updated after handling k_partial pieces.
         if (k_partial_pieces) {
             ymm0 = _mm256_loadu_si256((__m256i const*)(b_group));
-            ymm1 = _mm256_maskz_loadu_epi8(0xFFFF, b_group + 32);
+            ymm1 = LOADU_YMM_EPI8_MASKZ(0xFFFF, b_group + 32);
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                               sign_comp, signed_upscale);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-            zmm0 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
-            zmm1 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 3, zmm7),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 2, zmm6));
+            zmm0 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
+            zmm1 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 3, zmm7, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 2, zmm6, lut_s4));
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm1, zmm15, shift_idx_64,
-                                               sign_comp, signed_upscale);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm1, zmm15, shift_idx_64);
 
-            zmm2 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm15, 1, zmm9),
-                                       CVT_INT8_F32_SCAL_16(zmm15, 0, zmm8));
+            zmm2 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm15, 1, zmm9, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm15, 0, zmm8, lut_s4));
 
             // store to pack_b buffer
             _mm512_storeu_si512(packb_group, DLP_CAST_BH_SI512(zmm0));
@@ -218,6 +211,7 @@ dlp_packsclb_nr32_bf16s4f32of32(bfloat16*            packb_bf16,
                                 bool                 signed_upscale,
                                 dlp_gemm_pre_op_attr pre_ops_attr)
 {
+    (void)signed_upscale; // signed s4 via F32 LUT (no GFNI)
     md_t NR = 32;
 
     md_t pre_op_off = pre_ops_attr.pre_op_b_j;
@@ -235,7 +229,8 @@ dlp_packsclb_nr32_bf16s4f32of32(bfloat16*            packb_bf16,
 
     __m512i shift_idx_64;
     MULTISHIFT_32BIT_8_INT4_IDX_64ELEM(shift_idx_64);
-    __m512i sign_comp = _mm512_set1_epi8(0x08);
+
+    CREATE_S4_NIBBLE_F32_LUT(lut_s4);
 
     mask_scale1 =
         _mm512_set_epi32(0x17, 0x07, 0x16, 0x06, 0x15, 0x05, 0x14, 0x04, 0x13,
@@ -272,9 +267,9 @@ dlp_packsclb_nr32_bf16s4f32of32(bfloat16*            packb_bf16,
                                        + pre_op_off + 16);
             } else {
                 // load and convert scale factor vectors to DLP_F32 type
-                zmm4 = CVT_BF16_F32_INT_SHIFT(_mm256_loadu_epi16(
+                zmm4 = CVT_BF16_F32_INT_SHIFT(LOADU_YMM_EPI16(
                     (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off));
-                zmm6 = CVT_BF16_F32_INT_SHIFT(_mm256_loadu_epi16(
+                zmm6 = CVT_BF16_F32_INT_SHIFT(LOADU_YMM_EPI16(
                     (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off + 16));
             }
 
@@ -310,14 +305,15 @@ dlp_packsclb_nr32_bf16s4f32of32(bfloat16*            packb_bf16,
             ymm0 =
                 _mm256_loadu_si256((__m256i const*)(b_group + (kr * NR) / 2));
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                               sign_comp, signed_upscale);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-            zmm0 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
+            zmm0 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
 
-            zmm1 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 3, zmm7),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 2, zmm6));
+            zmm1 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 3, zmm7, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 2, zmm6, lut_s4));
 
             // store to pack_b buffer
             _mm512_storeu_si512(packb_group + ((kr + 0) * NR),
@@ -334,13 +330,14 @@ dlp_packsclb_nr32_bf16s4f32of32(bfloat16*            packb_bf16,
         if (k_partial_pieces) {
             ymm0 = _mm256_loadu_si256((__m256i const*)(b_group));
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                               sign_comp, signed_upscale);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-            zmm0 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
-            zmm1 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 3, zmm7),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 2, zmm6));
+            zmm0 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
+            zmm1 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 3, zmm7, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 2, zmm6, lut_s4));
 
             // store to pack_b buffer
             _mm512_storeu_si512(packb_group, DLP_CAST_BH_SI512(zmm0));
@@ -356,6 +353,7 @@ dlp_packsclb_nr16_bf16s4f32of32(bfloat16*            packb_bf16,
                                 bool                 signed_upscale,
                                 dlp_gemm_pre_op_attr pre_ops_attr)
 {
+    (void)signed_upscale; // signed s4 via F32 LUT (no GFNI)
     md_t NR         = 16;
     md_t pre_op_off = pre_ops_attr.pre_op_b_j;
 
@@ -372,7 +370,8 @@ dlp_packsclb_nr16_bf16s4f32of32(bfloat16*            packb_bf16,
 
     __m512i shift_idx_64;
     MULTISHIFT_32BIT_8_INT4_IDX_64ELEM(shift_idx_64);
-    __m512i sign_comp = _mm512_set1_epi8(0x08);
+
+    CREATE_S4_NIBBLE_F32_LUT(lut_s4);
 
     mask_scale1 =
         _mm512_set_epi32(0x17, 0x07, 0x16, 0x06, 0x15, 0x05, 0x14, 0x04, 0x13,
@@ -407,7 +406,7 @@ dlp_packsclb_nr16_bf16s4f32of32(bfloat16*            packb_bf16,
                                        + pre_op_off);
             } else {
                 // load and convert scale factor vectors to DLP_F32 type
-                zmm4 = CVT_BF16_F32_INT_SHIFT(_mm256_loadu_epi16(
+                zmm4 = CVT_BF16_F32_INT_SHIFT(LOADU_YMM_EPI16(
                     (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off));
             }
             zmm5 = _mm512_permutex2var_ps(zmm4, mask_scale2, zmm4);
@@ -435,14 +434,14 @@ dlp_packsclb_nr16_bf16s4f32of32(bfloat16*            packb_bf16,
         md_t k_partial_pieces            = kg0 % 2;
 
         for (iter_t kr = 0; kr < k_full_pieces_per_group; kr += 2) {
-            ymm0 = _mm256_maskz_loadu_epi8(
+            ymm0 = LOADU_YMM_EPI8_MASKZ(
                 0xFFFF, (__m256i const*)(b_group + (kr * NR) / 2));
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                               sign_comp, signed_upscale);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-            zmm0 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
+            zmm0 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
 
             // store to pack_b buffer
             _mm512_storeu_si512(packb_group + ((kr + 0) * NR),
@@ -455,13 +454,13 @@ dlp_packsclb_nr16_bf16s4f32of32(bfloat16*            packb_bf16,
         // appear in the last group. So, packb_group and b_group pointers
         // need not be updated after handling k_partial pieces.
         if (k_partial_pieces) {
-            ymm0 = _mm256_maskz_loadu_epi8(0xFFFF, (__m256i const*)(b_group));
+            ymm0 = LOADU_YMM_EPI8_MASKZ(0xFFFF, (__m256i const*)(b_group));
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                               sign_comp, signed_upscale);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-            zmm0 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
+            zmm0 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
 
             // store to pack_b buffer
             _mm512_storeu_si512(packb_group, DLP_CAST_BH_SI512(zmm0));
@@ -477,6 +476,7 @@ dlp_packsclb_nrlt16_bf16s4f32of32(bfloat16*            packb_bf16,
                                   bool                 signed_upscale,
                                   dlp_gemm_pre_op_attr pre_ops_attr)
 {
+    (void)signed_upscale; // signed s4 via F32 LUT (no GFNI)
     md_t NR         = 16;
     md_t pre_op_off = pre_ops_attr.pre_op_b_j;
 
@@ -495,7 +495,7 @@ dlp_packsclb_nrlt16_bf16s4f32of32(bfloat16*            packb_bf16,
 
     MULTISHIFT_32BIT_8_INT4_IDX_64ELEM(shift_idx_64);
 
-    __m512i sign_comp = _mm512_set1_epi8(0x08);
+    CREATE_S4_NIBBLE_F32_LUT(lut_s4);
 
     __mmask16 lmask = _cvtu32_mask16(0xFFFF >> (16 - n_rem));
 
@@ -537,7 +537,7 @@ dlp_packsclb_nrlt16_bf16s4f32of32(bfloat16*            packb_bf16,
                     lmask, (float*)(pre_ops_attr.scale_factor) + pre_op_off);
             } else {
                 // load and convert scale factor vectors to DLP_F32 type
-                zmm4 = CVT_BF16_F32_INT_SHIFT(_mm256_maskz_loadu_epi16(
+                zmm4 = CVT_BF16_F32_INT_SHIFT(LOADU_YMM_EPI16_MASKZ(
                     lmask,
                     (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off));
             }
@@ -566,14 +566,14 @@ dlp_packsclb_nrlt16_bf16s4f32of32(bfloat16*            packb_bf16,
         md_t k_partial_pieces            = kg0 % 2;
 
         for (iter_t kr = 0; kr < k_full_pieces_per_group; kr += 2) {
-            ymm0 = _mm256_maskz_loadu_epi8(
+            ymm0 = LOADU_YMM_EPI8_MASKZ(
                 lmask, (__m256i const*)(b_group + (kr * NR) / 2));
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                               sign_comp, signed_upscale);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-            zmm0 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
+            zmm0 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
 
             // store to pack_b buffer
             _mm512_mask_storeu_epi32(packb_group + ((kr + 0) * NR), lmask,
@@ -587,13 +587,13 @@ dlp_packsclb_nrlt16_bf16s4f32of32(bfloat16*            packb_bf16,
         // appear in the last group. So, packb_group and b_group pointers
         // need not be updated after handling k_partial pieces.
         if (k_partial_pieces) {
-            ymm0 = _mm256_maskz_loadu_epi8(lmask, (__m256i const*)(b_group));
+            ymm0 = LOADU_YMM_EPI8_MASKZ(lmask, (__m256i const*)(b_group));
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                               sign_comp, signed_upscale);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-            zmm0 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
+            zmm0 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
 
             // store to pack_b buffer
             _mm512_mask_storeu_epi32(packb_group, lmask,
@@ -638,6 +638,8 @@ dlp_packsclb_nr64_bf16s4f32of32(bfloat16*            packb_bf16,
     __m512i shift_idx_64;
     MULTISHIFT_32BIT_8_INT4_IDX_64ELEM(shift_idx_64);
 
+    CREATE_S4_NIBBLE_F32_LUT(lut_s4);
+
     mask_scale1 =
         _mm512_set_epi32(0x17, 0x07, 0x16, 0x06, 0x15, 0x05, 0x14, 0x04, 0x13,
                          0x03, 0x12, 0x02, 0x11, 0x01, 0x10, 0x00);
@@ -645,8 +647,6 @@ dlp_packsclb_nr64_bf16s4f32of32(bfloat16*            packb_bf16,
     mask_scale2 =
         _mm512_set_epi32(0x1F, 0x0F, 0x1E, 0x0E, 0x1D, 0x0D, 0x1C, 0x0C, 0x1B,
                          0x0B, 0x1A, 0x0A, 0x19, 0x09, 0x18, 0x08);
-
-    __m512i sign_comp = _mm512_set1_epi8(0x08);
 
     int8_t*   b_group;
     bfloat16* packb_group;
@@ -682,18 +682,18 @@ dlp_packsclb_nr64_bf16s4f32of32(bfloat16*            packb_bf16,
                                             + pre_op_off + jr + 48);
                 } else {
                     // load and convert scale factor vectors to DLP_F32 type
-                    zmm4  = CVT_BF16_F32_INT_SHIFT(_mm256_loadu_epi16(
-                        (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off
-                        + jr));
-                    zmm6  = CVT_BF16_F32_INT_SHIFT(_mm256_loadu_epi16(
-                        (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off + jr
-                        + 16));
-                    zmm8  = CVT_BF16_F32_INT_SHIFT(_mm256_loadu_epi16(
-                        (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off + jr
-                        + 32));
-                    zmm10 = CVT_BF16_F32_INT_SHIFT(_mm256_loadu_epi16(
-                        (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off + jr
-                        + 48));
+                    zmm4 = CVT_BF16_F32_INT_SHIFT(
+                        LOADU_YMM_EPI16((bfloat16*)(pre_ops_attr.scale_factor)
+                                        + pre_op_off + jr));
+                    zmm6 = CVT_BF16_F32_INT_SHIFT(
+                        LOADU_YMM_EPI16((bfloat16*)(pre_ops_attr.scale_factor)
+                                        + pre_op_off + jr + 16));
+                    zmm8 = CVT_BF16_F32_INT_SHIFT(
+                        LOADU_YMM_EPI16((bfloat16*)(pre_ops_attr.scale_factor)
+                                        + pre_op_off + jr + 32));
+                    zmm10 = CVT_BF16_F32_INT_SHIFT(
+                        LOADU_YMM_EPI16((bfloat16*)(pre_ops_attr.scale_factor)
+                                        + pre_op_off + jr + 48));
                 }
 
                 zmm5  = _mm512_permutex2var_ps(zmm4, mask_scale2, zmm4);
@@ -746,26 +746,24 @@ dlp_packsclb_nr64_bf16s4f32of32(bfloat16*            packb_bf16,
                                      + ((jr * KC_updated) + ((kr + 1) * NR))
                                            / 2));
 
-                CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                                   sign_comp, signed_upscale);
+                CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-                zmm0 =
-                    _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                        CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
+                zmm0 = _mm512_cvtne2ps_pbh(
+                    CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                    CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
 
-                zmm1 =
-                    _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 3, zmm7),
-                                        CVT_INT8_F32_SCAL_16(zmm14, 2, zmm6));
+                zmm1 = _mm512_cvtne2ps_pbh(
+                    CVT_NIBBLE_F32_SCAL_16(zmm14, 3, zmm7, lut_s4),
+                    CVT_NIBBLE_F32_SCAL_16(zmm14, 2, zmm6, lut_s4));
 
-                CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm1, zmm15, shift_idx_64,
-                                                   sign_comp, signed_upscale);
+                CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm1, zmm15, shift_idx_64);
 
-                zmm2 =
-                    _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm15, 1, zmm9),
-                                        CVT_INT8_F32_SCAL_16(zmm15, 0, zmm8));
-                zmm3 =
-                    _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm15, 3, zmm11),
-                                        CVT_INT8_F32_SCAL_16(zmm15, 2, zmm10));
+                zmm2 = _mm512_cvtne2ps_pbh(
+                    CVT_NIBBLE_F32_SCAL_16(zmm15, 1, zmm9, lut_s4),
+                    CVT_NIBBLE_F32_SCAL_16(zmm15, 0, zmm8, lut_s4));
+                zmm3 = _mm512_cvtne2ps_pbh(
+                    CVT_NIBBLE_F32_SCAL_16(zmm15, 3, zmm11, lut_s4),
+                    CVT_NIBBLE_F32_SCAL_16(zmm15, 2, zmm10, lut_s4));
 
                 // store to pack_b buffer
                 _mm512_storeu_si512(packb_group + (jr * KC_updated)
@@ -794,25 +792,23 @@ dlp_packsclb_nr64_bf16s4f32of32(bfloat16*            packb_bf16,
                 ymm1 = _mm256_loadu_si256(
                     (__m256i const*)(b_group + ((jr * KC_updated) + NR) / 2));
 
-                CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                                   sign_comp, signed_upscale);
+                CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-                zmm0 =
-                    _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                        CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
-                zmm1 =
-                    _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 3, zmm7),
-                                        CVT_INT8_F32_SCAL_16(zmm14, 2, zmm6));
+                zmm0 = _mm512_cvtne2ps_pbh(
+                    CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                    CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
+                zmm1 = _mm512_cvtne2ps_pbh(
+                    CVT_NIBBLE_F32_SCAL_16(zmm14, 3, zmm7, lut_s4),
+                    CVT_NIBBLE_F32_SCAL_16(zmm14, 2, zmm6, lut_s4));
 
-                CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm1, zmm15, shift_idx_64,
-                                                   sign_comp, signed_upscale);
+                CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm1, zmm15, shift_idx_64);
 
-                zmm2 =
-                    _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm15, 1, zmm9),
-                                        CVT_INT8_F32_SCAL_16(zmm15, 0, zmm8));
-                zmm3 =
-                    _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm15, 3, zmm11),
-                                        CVT_INT8_F32_SCAL_16(zmm15, 2, zmm10));
+                zmm2 = _mm512_cvtne2ps_pbh(
+                    CVT_NIBBLE_F32_SCAL_16(zmm15, 1, zmm9, lut_s4),
+                    CVT_NIBBLE_F32_SCAL_16(zmm15, 0, zmm8, lut_s4));
+                zmm3 = _mm512_cvtne2ps_pbh(
+                    CVT_NIBBLE_F32_SCAL_16(zmm15, 3, zmm11, lut_s4),
+                    CVT_NIBBLE_F32_SCAL_16(zmm15, 2, zmm10, lut_s4));
 
                 // store to pack_b buffer
                 _mm512_storeu_si512(packb_group + (jr * KC_updated),
@@ -904,8 +900,9 @@ dlp_packsclb_nr1_bf16s4f32of32(bfloat16*            packb_bf16,
     __m512i shift_idx_64;
     MULTISHIFT_32BIT_8_INT4_IDX_64ELEM(shift_idx_64);
 
-    __m512i   sign_comp = _mm512_set1_epi8(0x08);
-    __mmask16 lmask     = _cvtu32_mask16(0x0001);
+    CREATE_S4_NIBBLE_F32_LUT(lut_s4);
+
+    __mmask16 lmask = _cvtu32_mask16(0x0001);
 
     mask_scale1 =
         _mm512_set_epi32(0x17, 0x07, 0x16, 0x06, 0x15, 0x05, 0x14, 0x04, 0x13,
@@ -938,7 +935,7 @@ dlp_packsclb_nr1_bf16s4f32of32(bfloat16*            packb_bf16,
                 zmm4 = _mm512_maskz_loadu_ps(
                     lmask, (float*)(pre_ops_attr.scale_factor) + pre_op_off);
             } else {
-                zmm4 = CVT_BF16_F32_INT_SHIFT(_mm256_maskz_loadu_epi16(
+                zmm4 = CVT_BF16_F32_INT_SHIFT(LOADU_YMM_EPI16_MASKZ(
                     lmask,
                     (bfloat16*)(pre_ops_attr.scale_factor) + pre_op_off));
             }
@@ -966,14 +963,14 @@ dlp_packsclb_nr1_bf16s4f32of32(bfloat16*            packb_bf16,
         md_t k_partial_pieces            = kg0 % 2;
 
         for (iter_t kr = 0; kr < k_full_pieces_per_group; kr += 2) {
-            ymm0 = _mm256_maskz_loadu_epi8(
+            ymm0 = LOADU_YMM_EPI8_MASKZ(
                 lmask, (__m256i const*)(b_group + (kr * NR) / 2));
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                               sign_comp, true);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-            zmm0 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
+            zmm0 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
 
             __m128i lo = _mm512_extracti32x4_epi32(DLP_CAST_BH_SI512(zmm0), 0);
             _mm_storeu_si32((void*)(packb_group + kr), lo);
@@ -983,13 +980,13 @@ dlp_packsclb_nr1_bf16s4f32of32(bfloat16*            packb_bf16,
         packb_group += k_full_pieces_per_group;
 
         if (k_partial_pieces) {
-            ymm0 = _mm256_maskz_loadu_epi8(lmask, (__m256i const*)(b_group));
+            ymm0 = LOADU_YMM_EPI8_MASKZ(lmask, (__m256i const*)(b_group));
 
-            CVT_INT4_TO_INT8_64ELEM_MULTISHIFT(ymm0, zmm14, shift_idx_64,
-                                               sign_comp, true);
+            CVT_INT4_TO_NIBBLE_BYTES_64ELEM(ymm0, zmm14, shift_idx_64);
 
-            zmm0 = _mm512_cvtne2ps_pbh(CVT_INT8_F32_SCAL_16(zmm14, 1, zmm5),
-                                       CVT_INT8_F32_SCAL_16(zmm14, 0, zmm4));
+            zmm0 = _mm512_cvtne2ps_pbh(
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 1, zmm5, lut_s4),
+                CVT_NIBBLE_F32_SCAL_16(zmm14, 0, zmm4, lut_s4));
 
             __m128i lo = _mm512_extracti32x4_epi32(DLP_CAST_BH_SI512(zmm0), 0);
             _mm_storeu_si32((void*)packb_group, lo);

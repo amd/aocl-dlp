@@ -900,18 +900,6 @@ dlp_init_and_get_gemm_quant_kernel_hndl(kernel_datatype_t     k_dtype,
                             * qKI.base.nr);
     cntx->dlp_quant_kernel_hndl.kDtype = k_dtype;
 
-    // WOQ bf16×{s4,u4} in-kernel widen has no JIT microkernel yet: publish the
-    // site and leave kernel_base null so the frame can take the classic
-    // intrinsic path.
-    if ((qKI.bQuant.mode == opQuantMode::widenDequantInKernel)
-        && ((kDType == kernelDatatype::bf16s4f32of32)
-            || (kDType == kernelDatatype::bf16s4f32obf16)
-            || (kDType == kernelDatatype::bf16u4f32of32)
-            || (kDType == kernelDatatype::bf16u4f32obf16))) {
-        cntx->dlp_quant_kernel_hndl.kernel_base = nullptr;
-        return;
-    }
-
     auto kernPtr = dlpKernelRegisterInstance().getGemmQuantKernel(&qKI, kDType);
     if (!kernPtr) {
         kernPtr = dlp_generate_gemm_quant_jit_kernel(qKI, kDType);

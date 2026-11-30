@@ -521,7 +521,7 @@ UalDlp::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
 
     for (std::size_t i = 0; i < groups.size(); ++i) {
         bool hasOps = !groups[i].post_op_params.empty() || groups[i].a_quant
-                      || groups[i].group_scale;
+                      || groups[i].group_scale || groups[i].woq;
         if (hasOps) {
             // Build metadata via DlpUalPlan
             auto plan = std::make_unique<DlpUalPlan>();
@@ -538,11 +538,23 @@ UalDlp::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
                 plan->setGroupScale(
                     std::make_unique<GroupScaleParam>(*groups[i].group_scale));
             }
-            // Configure minimal dimensions for prepare()
+            if (groups[i].woq) {
+                plan->setWOQ(std::make_unique<WOQParam>(*groups[i].woq));
+            }
+            // Configure minimal dimensions for prepare(). Empty groups
+            // (group_size 0) have no A/B/C matrices — use prepared types
+            // instead of indexing [0].
             plan->setDimensions(groups[i].m, groups[i].n, groups[i].k);
-            plan->setTypes(groups[i].A_matrices[0].getMatrixType(),
-                           groups[i].B_matrices[0].getMatrixType(),
-                           groups[i].C_matrices[0].getMatrixType(), accType);
+            if (!groups[i].A_matrices.empty() && !groups[i].B_matrices.empty()
+                && !groups[i].C_matrices.empty()) {
+                plan->setTypes(groups[i].A_matrices[0].getMatrixType(),
+                               groups[i].B_matrices[0].getMatrixType(),
+                               groups[i].C_matrices[0].getMatrixType(),
+                               accType);
+            } else {
+                plan->setTypes(prepared.a_type, prepared.b_type,
+                               prepared.c_type, accType);
+            }
             plan->setAlpha(groups[i].alpha);
             plan->setBeta(groups[i].beta);
             plan->prepare();
@@ -1397,10 +1409,69 @@ UalDlp::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
         }
 
             // ==================================================================
-            // BF16xU4 WOQ (2 output variants: f32, bf16)
+            // BF16xS4 / BF16xU4 WOQ (of32 + obf16). Requires WOQ metadata and
+            // reordered compact B (mtagB='r').
             // ==================================================================
-            // Note: bf16u4 requires WOQ pre-ops (b_scl, b_zp) in metadata.
-            // The test framework needs WOQ YAML support to exercise these.
+
+        case encode_types<MatrixType::bf16, MatrixType::s4, MatrixType::f32,
+                          MatrixType::f32>(): {
+            std::vector<float> alpha_f32(prepared.group_count);
+            std::vector<float> beta_f32(prepared.group_count);
+            for (std::size_t i = 0;
+                 i < static_cast<size_t>(prepared.group_count); ++i) {
+                alpha_f32[i] = static_cast<float>(prepared.alpha[i]);
+                beta_f32[i]  = static_cast<float>(prepared.beta[i]);
+            }
+
+            auto a_ptrs = reinterpret_cast<const bfloat16* const*>(
+                prepared.a_ptrs.data());
+            auto b_ptrs =
+                reinterpret_cast<const int8_t* const*>(prepared.b_ptrs.data());
+            auto c_ptrs =
+                reinterpret_cast<float* const*>(prepared.c_ptrs.data());
+
+            aocl_batch_gemm_bf16s4f32of32(
+                prepared.order.data(), prepared.transa.data(),
+                prepared.transb.data(), prepared.m.data(), prepared.n.data(),
+                prepared.k.data(), alpha_f32.data(),
+                const_cast<const bfloat16**>(a_ptrs), prepared.lda.data(),
+                const_cast<const int8_t**>(b_ptrs), prepared.ldb.data(),
+                beta_f32.data(), const_cast<float**>(c_ptrs),
+                prepared.ldc.data(), prepared.group_count,
+                prepared.group_size.data(), prepared.mem_format_a.data(),
+                prepared.mem_format_b.data(), metadata.data());
+            break;
+        }
+
+        case encode_types<MatrixType::bf16, MatrixType::s4, MatrixType::bf16,
+                          MatrixType::f32>(): {
+            std::vector<float> alpha_f32(prepared.group_count);
+            std::vector<float> beta_f32(prepared.group_count);
+            for (std::size_t i = 0;
+                 i < static_cast<size_t>(prepared.group_count); ++i) {
+                alpha_f32[i] = static_cast<float>(prepared.alpha[i]);
+                beta_f32[i]  = static_cast<float>(prepared.beta[i]);
+            }
+
+            auto a_ptrs = reinterpret_cast<const bfloat16* const*>(
+                prepared.a_ptrs.data());
+            auto b_ptrs =
+                reinterpret_cast<const int8_t* const*>(prepared.b_ptrs.data());
+            auto c_ptrs =
+                reinterpret_cast<bfloat16* const*>(prepared.c_ptrs.data());
+
+            aocl_batch_gemm_bf16s4f32obf16(
+                prepared.order.data(), prepared.transa.data(),
+                prepared.transb.data(), prepared.m.data(), prepared.n.data(),
+                prepared.k.data(), alpha_f32.data(),
+                const_cast<const bfloat16**>(a_ptrs), prepared.lda.data(),
+                const_cast<const int8_t**>(b_ptrs), prepared.ldb.data(),
+                beta_f32.data(), const_cast<bfloat16**>(c_ptrs),
+                prepared.ldc.data(), prepared.group_count,
+                prepared.group_size.data(), prepared.mem_format_a.data(),
+                prepared.mem_format_b.data(), metadata.data());
+            break;
+        }
 
         case encode_types<MatrixType::bf16, MatrixType::u4, MatrixType::f32,
                           MatrixType::f32>(): {
@@ -1541,10 +1612,12 @@ UalDlp::batch_prepare_metadata(PreparedBatchGemmArgs& args)
                          && args.a_quant_per_group[i] != nullptr;
         bool hasGroupScale = i < args.group_scale_per_group.size()
                              && args.group_scale_per_group[i] != nullptr;
+        bool hasWoq =
+            i < args.woq_per_group.size() && args.woq_per_group[i] != nullptr;
 
-        if (hasPostOps || hasAQuant || hasGroupScale) {
+        if (hasPostOps || hasAQuant || hasGroupScale || hasWoq) {
             // Build metadata via DlpUalPlan for post-ops / a_quant /
-            // group_scale
+            // group_scale / WOQ (b_quant_op)
             auto plan = std::make_shared<DlpUalPlan>();
             if (hasPostOps) {
                 for (const auto& p : args.post_ops[i]) {
@@ -1560,6 +1633,10 @@ UalDlp::batch_prepare_metadata(PreparedBatchGemmArgs& args)
             if (hasGroupScale) {
                 plan->setGroupScale(std::make_unique<GroupScaleParam>(
                     *args.group_scale_per_group[i]));
+            }
+            if (hasWoq) {
+                plan->setWOQ(
+                    std::make_unique<WOQParam>(*args.woq_per_group[i]));
             }
             plan->setTypes(args.a_type, args.b_type, args.c_type,
                            args.acc_type);
@@ -2255,6 +2332,50 @@ UalDlp::batch_gemm(const PreparedBatchGemmArgs& prepared)
                 const_cast<const float**>(a_ptrs), prepared.lda.data(),
                 const_cast<const float16**>(b_ptrs), prepared.ldb.data(),
                 prepared.beta_f32.data(), const_cast<float**>(c_ptrs),
+                prepared.ldc.data(), prepared.group_count,
+                prepared.group_size.data(), prepared.mem_format_a.data(),
+                prepared.mem_format_b.data(), metadata);
+            break;
+        }
+
+        case encode_types<MatrixType::bf16, MatrixType::s4, MatrixType::f32,
+                          MatrixType::f32>(): {
+            auto a_ptrs = reinterpret_cast<const bfloat16* const*>(
+                prepared.a_ptrs.data());
+            auto b_ptrs =
+                reinterpret_cast<const int8_t* const*>(prepared.b_ptrs.data());
+            auto c_ptrs =
+                reinterpret_cast<float* const*>(prepared.c_ptrs.data());
+
+            aocl_batch_gemm_bf16s4f32of32(
+                prepared.order.data(), prepared.transa.data(),
+                prepared.transb.data(), prepared.m.data(), prepared.n.data(),
+                prepared.k.data(), prepared.alpha_f32.data(),
+                const_cast<const bfloat16**>(a_ptrs), prepared.lda.data(),
+                const_cast<const int8_t**>(b_ptrs), prepared.ldb.data(),
+                prepared.beta_f32.data(), const_cast<float**>(c_ptrs),
+                prepared.ldc.data(), prepared.group_count,
+                prepared.group_size.data(), prepared.mem_format_a.data(),
+                prepared.mem_format_b.data(), metadata);
+            break;
+        }
+
+        case encode_types<MatrixType::bf16, MatrixType::s4, MatrixType::bf16,
+                          MatrixType::f32>(): {
+            auto a_ptrs = reinterpret_cast<const bfloat16* const*>(
+                prepared.a_ptrs.data());
+            auto b_ptrs =
+                reinterpret_cast<const int8_t* const*>(prepared.b_ptrs.data());
+            auto c_ptrs =
+                reinterpret_cast<bfloat16* const*>(prepared.c_ptrs.data());
+
+            aocl_batch_gemm_bf16s4f32obf16(
+                prepared.order.data(), prepared.transa.data(),
+                prepared.transb.data(), prepared.m.data(), prepared.n.data(),
+                prepared.k.data(), prepared.alpha_f32.data(),
+                const_cast<const bfloat16**>(a_ptrs), prepared.lda.data(),
+                const_cast<const int8_t**>(b_ptrs), prepared.ldb.data(),
+                prepared.beta_f32.data(), const_cast<bfloat16**>(c_ptrs),
                 prepared.ldc.data(), prepared.group_count,
                 prepared.group_size.data(), prepared.mem_format_a.data(),
                 prepared.mem_format_b.data(), metadata);

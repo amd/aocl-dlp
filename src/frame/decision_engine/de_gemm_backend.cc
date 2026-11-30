@@ -795,10 +795,9 @@ gemmQuantBf16WoqDEBackend::gemmQuantBf16WoqDEBackend()
     isAvx512Bf16        = archMgr.isAvx512Bf16SupportedByConfiguredArch();
     isAvx512            = archMgr.isAvx512SupportedByConfiguredArch();
 
-    // Public bf16s4/u4 APIs already reject hosts without AVX512-BF16 (+ the
-    // per-path nibble ISA). No AVX2/F32 reroute and no gemmBF16DEBackend —
-    // this DE owns tiles, widen site, and thread split; pre-widen codegen is
-    // the bf16s4 quant JIT.
+    // Public APIs gate nibble ISA per path (bf16s4/u4: VBMI+VL; s8s4:
+    // dlp_cpuid_is_nibble_widen_supported = VBMI+GFNI). This DE only requires
+    // configured AVX512-BF16. No AVX2/F32 reroute.
     if (isAvx512Bf16) {
         eKernelInstPref =
             kernel_frame::kernelInstrPreference::avx512_zmm_bf16_favour;

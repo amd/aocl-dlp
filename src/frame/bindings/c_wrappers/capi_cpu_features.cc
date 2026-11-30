@@ -77,6 +77,12 @@ dlp_cpuid_is_avx512vbmi_supported(void)
 }
 
 bool
+dlp_cpuid_is_avx512vl_supported(void)
+{
+    return cpuFeaturesInstance().hasFeature(isaFeature::avx512vl);
+}
+
+bool
 dlp_cpuid_is_gfni_supported(void)
 {
     return cpuFeaturesInstance().hasFeature(isaFeature::gfni);

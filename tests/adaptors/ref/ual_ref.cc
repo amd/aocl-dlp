@@ -1164,6 +1164,11 @@ UalRef::batch_gemm(std::vector<BatchGroup>& groups, MatrixType accType)
                     std::make_unique<dlp::testing::framework::GroupScaleParam>(
                         *group.group_scale));
             }
+            if (group.woq) {
+                plan->setWOQ(
+                    std::make_unique<dlp::testing::framework::WOQParam>(
+                        *group.woq));
+            }
             plan->prepare();
             plan->setBuffers(group.A_matrices[i], group.B_matrices[i],
                              group.C_matrices[i]);

@@ -37,7 +37,6 @@
 #include "alias_detection_utils.hh"
 #include "bindings/c_wrappers/capi_kernel_frame_wrappers.h"
 #include "classic/dlp_macros.h"
-#include "cpu_utils/cpu_features.hh"
 #include "de_backend_utils.hh"
 #include "de_input.hh"
 #include "de_shape_model.hh"
@@ -2348,17 +2347,23 @@ class gemmQuantBf16WoqDEBackend final : public iQuantDEBackend
         return prefetch_c_dist;
     }
 
-    // Classic shape rule + JIT-only force-pre-widen. MC from caller cntx hint.
+    // Classic shape rule. MC from caller cntx hint.
+    // u4 only: JIT-only ops (incl. GLU) force pre-widen — classic in-kernel
+    // cannot serve them. s4 in-kernel JIT can, so it follows the shape rule.
     DLP_ALWAYS_INLINE bool choosePreWiden(
-        md_t                    m,
-        md_t                    n,
-        md_t                    k,
-        md_t                    mc,
-        md_t                    icWays,
-        md_t                    jcWays,
-        const dlp_gemm_post_op* metadata) const
+        kernel_frame::kernelDatatype k_dtype,
+        md_t                         m,
+        md_t                         n,
+        md_t                         k,
+        md_t                         mc,
+        md_t                         icWays,
+        md_t                         jcWays,
+        const dlp_gemm_post_op*      metadata) const
     {
-        if (dlp_gemm_post_op_list_has_jit_only_op(metadata)) {
+        const bool is_u4 =
+            (k_dtype == kernel_frame::kernelDatatype::bf16u4f32of32)
+            || (k_dtype == kernel_frame::kernelDatatype::bf16u4f32obf16);
+        if (is_u4 && dlp_gemm_post_op_list_has_jit_only_op(metadata)) {
             return true;
         }
 
@@ -2525,8 +2530,8 @@ class gemmQuantBf16WoqDEBackend final : public iQuantDEBackend
         resolveWays(mr, nr, m, n, num_threads, ic_ways, jc_ways);
         publishWays(thread_info, num_threads, ic_ways, jc_ways);
 
-        const bool pre_widen =
-            choosePreWiden(m, n, k, mc_hint, ic_ways, jc_ways, metadata);
+        const bool pre_widen = choosePreWiden(k_dtype, m, n, k, mc_hint,
+                                              ic_ways, jc_ways, metadata);
 
         auto kInstPref = resolveInstrPref();
         if (!kInstPref.has_value()) {
@@ -2587,8 +2592,8 @@ class gemmQuantBf16WoqDEBackend final : public iQuantDEBackend
         md_t jc_ways     = threads.jc_ways;
         resolveWays(mr_hint, nr_hint, m, n, num_threads, ic_ways, jc_ways);
 
-        const bool pre_widen =
-            choosePreWiden(m, n, k, mc_hint, ic_ways, jc_ways, metadata);
+        const bool pre_widen = choosePreWiden(k_dtype, m, n, k, mc_hint,
+                                              ic_ways, jc_ways, metadata);
 
         auto kInstPref = resolveInstrPref();
         if (!kInstPref.has_value()) {

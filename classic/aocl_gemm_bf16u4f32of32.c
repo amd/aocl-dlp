@@ -83,10 +83,12 @@ aocl_gemm_bf16u4f32_impl(const char        order,
     DLP_METADATA_SET_ERROR(metadata,
                            DLP_CLSC_SUCCESS); // Set default error to success.
 
-    // packsclb / in-kernel u4 widen use vpmultishiftqb (VBMI). GFNI is s4-only.
+    // packsclb / in-kernel u4 widen use vpmultishiftqb (VBMI).
+    // AVX512-VL is required for EVEX-YMM loads in classic u4 paths.
     if ((dlp_cpuid_is_avx512bf16_configured() == FALSE)
-        || (dlp_cpuid_is_avx512vbmi_supported() == FALSE)) {
-        dlp_print_msg(" AVX512_BF16 and AVX512_VBMI are required, "
+        || (dlp_cpuid_is_avx512vbmi_supported() == FALSE)
+        || (dlp_cpuid_is_avx512vl_supported() == FALSE)) {
+        dlp_print_msg(" AVX512_BF16, AVX512_VBMI and AVX512_VL are required, "
                       "cannot perform bf16u4f32 gemm.",
                       __FILE__, __LINE__);
         DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_NOT_SUPPORTED);
@@ -106,10 +108,13 @@ aocl_gemm_bf16u4f32_impl(const char        order,
     }
 
     if (metadata == NULL) {
+        // WOQ requires metadata; error_hndl is inside metadata, so a NULL
+        // pointer cannot be reported to the caller (void API).
         dlp_print_msg(
             " Required parameters for WOQ GEMM through metadata are missing. "
             "Exiting..",
             __FILE__, __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_NULL_POINTER);
         goto err_hndl;
     }
 
@@ -182,12 +187,27 @@ aocl_gemm_bf16u4f32_impl(const char        order,
     }
 
     // Convert post op struct to post op linked list format.
-    dlp_gemm_post_op post_op_list[AOCL_DLP_MAX_POST_OPS];
+    // +1 for GLU terminal ops (same contract as plain BF16 GEMM). Translate
+    // so pre-widen gets glu_d/ld_d; for u4, has_jit_only also forces
+    // choosePreWiden (classic in-kernel cannot serve GLU).
+    dlp_gemm_post_op post_op_list[AOCL_DLP_MAX_POST_OPS + 1];
     err = dlp_gemm_translate_to_post_ops_list(metadata, post_op_list, (void*)c,
                                               (void*)(&order), m, n);
     if (err != DLP_CLSC_SUCCESS) {
         dlp_print_msg(" Failed to translate post ops list. Invalid post ops.",
                       __FILE__, __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, err);
+        goto err_hndl;
+    }
+
+    md_t term_glu_offset =
+        (metadata != NULL)
+            ? ((metadata->seq_length > 0) ? metadata->seq_length : 0)
+            : 0;
+    err =
+        dlp_gemm_translate_glu_term_op(metadata, post_op_list + term_glu_offset,
+                                       post_op_list, (void*)(&order), m, n);
+    if (err != DLP_CLSC_SUCCESS) {
         DLP_METADATA_SET_ERROR(metadata, err);
         goto err_hndl;
     }
@@ -218,6 +238,7 @@ aocl_gemm_bf16u4f32_impl(const char        order,
 
     // DE chooses pre-widen (BF16 JIT after packsclb) vs in-kernel widen.
     // Group-aligned KC is forced onto qKI; no blksz_set_mask (same as s4).
+    // u4: JIT-only ops (incl. GLU) force pre-widen via choosePreWiden.
     lcntx_l.dlp_quant_kernel_hndl.kernel_base = NULL;
     dlp_init_and_get_gemm_quant_kernel_hndl(
         krnl_dtype, order, mtag_a, mtag_b, m, n, k, rs_a, cs_a, rs_b, cs_b,
@@ -229,8 +250,7 @@ aocl_gemm_bf16u4f32_impl(const char        order,
     rntm_g.jc_ways = lcntx_l.thread_info.jc_ways;
 
     // Pre-widen generates via the bf16u4 quant JIT. A null handle here means
-    // generation failed — same hard fail as aocl_gemm_bf16bf16f32of32. In-
-    // kernel widen may leave kernel_base null and fall back to classic.
+    // generation failed — same hard fail as aocl_gemm_bf16bf16f32of32.
     if ((lcntx_l.dlp_quant_kernel_hndl.kernel_base == NULL)
         && (lcntx_l.dlp_quant_kernel_hndl.nibble_widen_site
             != DLP_NIBBLE_WIDEN_IN_KERNEL)) {
@@ -238,12 +258,11 @@ aocl_gemm_bf16u4f32_impl(const char        order,
         goto err_hndl;
     }
 
-    // Defense-in-depth: if JIT init failed AND the post-op list contains an
-    // op_code unsupported by the classic kernel, the 5-loop's classic
-    // fallback would crash on goto *post_ops_labels[op_code]. Reject cleanly
-    // in that combination; classic-supported post-ops can still proceed via
-    // the existing fallback. In-kernel + JIT-only is also refused by the DE.
-    if ((lcntx_l.dlp_quant_kernel_hndl.kernel_base == NULL)
+    // In-kernel u4 uses the classic intrinsic kernel, which cannot serve
+    // JIT-only ops (incl. GLU half-width store). choosePreWiden normally
+    // avoids this combination; reject if it still lands here.
+    if ((lcntx_l.dlp_quant_kernel_hndl.nibble_widen_site
+         == DLP_NIBBLE_WIDEN_IN_KERNEL)
         && (dlp_gemm_post_op_list_has_jit_only_op(post_op_list) == true)) {
         dlp_print_msg(" Requested post-op is not supported in the "
                       "classic kernel.",

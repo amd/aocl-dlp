@@ -208,10 +208,11 @@ _dlp_gemm_cntx_init_func_map()
         DLP_GEMM_UNPACKB_FUNC_MAP_AVX512_VNNI_BF16
         DLP_GEMM_PACKSCLB_FUNC_MAP_AVX512_VNNI_BF16
 
-        // BF16S4/U4 packers execute vpmultishiftqb (VBMI), not implied by
-        // AVX512-BF16. s4 GEMM also requires GFNI via
-        // dlp_cpuid_is_nibble_widen_supported(); u4 is VBMI-only.
-        if (dlp_cpuid_is_avx512vbmi_supported() == FALSE) {
+        // BF16S4/U4 packers execute vpmultishiftqb (VBMI) and EVEX-YMM (VL),
+        // neither implied by AVX512-BF16 alone. s4 packsclb uses the F32
+        // nibble LUT (no GFNI); u4 packsclb is VBMI+VL (unsigned).
+        if ((dlp_cpuid_is_avx512vbmi_supported() == FALSE)
+            || (dlp_cpuid_is_avx512vl_supported() == FALSE)) {
             global_cntx_t_list[BF16S4F32OF32].packb_fun_ptr    = NULL;
             global_cntx_t_list[BF16S4F32OF32].packsclb_fun_ptr = NULL;
             global_cntx_t_list[BF16U4F32OF32].packb_fun_ptr    = NULL;

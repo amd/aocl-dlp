@@ -292,6 +292,9 @@ cloneGroups(const std::vector<BatchGroup>& groups)
             dst.group_scale =
                 std::make_unique<GroupScaleParam>(*src.group_scale);
         }
+        if (src.woq) {
+            dst.woq = std::make_unique<WOQParam>(*src.woq);
+        }
         copies.push_back(std::move(dst));
     }
     return copies;
@@ -437,6 +440,10 @@ loadBatchGemmTestConfigurations(const std::string& yaml_file,
                     if (group_scale) {
                         params.push_back(std::move(group_scale));
                     }
+                    auto woq = microTest.getWOQParam();
+                    if (woq) {
+                        params.push_back(std::move(woq));
+                    }
                     bool has_ops = !params.empty();
                     config.post_op_params_per_group.emplace_back(
                         std::move(params));
@@ -523,6 +530,10 @@ loadBatchGemmTestConfigurations(const std::string& yaml_file,
                     auto group_scale = microTest.getGroupScaleParam();
                     if (group_scale) {
                         params.push_back(std::move(group_scale));
+                    }
+                    auto woq = microTest.getWOQParam();
+                    if (woq) {
+                        params.push_back(std::move(woq));
                     }
                     bool has_ops = !params.empty();
                     config.post_op_params_per_group.emplace_back(
@@ -654,7 +665,7 @@ configToGroups(const BatchGemmTestConfig& config,
         }
 
         // Assign PostOps (per-group to handle dimension-dependent PostOps)
-        // Separate A_Quant params from regular post-ops
+        // Separate A_Quant / GroupScale / WOQ from regular post-ops
         if (!postops_per_group.empty() && g < postops_per_group.size()) {
             for (const auto& p : postops_per_group[g]) {
                 if (p) {
@@ -670,6 +681,11 @@ configToGroups(const BatchGemmTestConfig& config,
                         if (gs) {
                             group.group_scale =
                                 std::make_unique<GroupScaleParam>(*gs);
+                        }
+                    } else if (p->getType() == OperationType::WOQ) {
+                        auto* w = dynamic_cast<const WOQParam*>(p.get());
+                        if (w) {
+                            group.woq = std::make_unique<WOQParam>(*w);
                         }
                     } else {
                         group.post_op_params.push_back(p->clone());
@@ -2357,7 +2373,8 @@ class BatchGemmYamlTest : public ::testing::TestWithParam<BatchGemmTestConfig>
                 UALError dlp_reorder_status = ual_dlp->reorder(
                     dlp_group.B_matrices[i], B_reordered, config.a_type,
                     config.b_type, config.c_type, config.acc_type, dlp_group.m,
-                    config.transA_values[g], dlp_group.group_scale.get());
+                    config.transA_values[g], dlp_group.group_scale.get(),
+                    dlp_group.woq.get());
                 if (dlp_reorder_status == UALError::UAL_NOT_SUPPORTED) {
                     GTEST_SKIP()
                         << "DLP reorder not supported for this configuration";
@@ -2375,6 +2392,7 @@ class BatchGemmYamlTest : public ::testing::TestWithParam<BatchGemmTestConfig>
                 // non-reordered B.
                 if (config.b_type == MatrixType::s4
                     || config.b_type == MatrixType::u4) {
+                    ref_group.B_matrices[i].setReordered(false);
                     continue;
                 }
 
@@ -2457,7 +2475,11 @@ class BatchGemmYamlTest : public ::testing::TestWithParam<BatchGemmTestConfig>
                         dlp_group.C_matrices[i].setK(dlp_group.k);
                         ref_group.C_matrices[i].setK(ref_group.k);
 
-                        // Prepare comparison options
+                        // Prepare comparison options. YAML relative/absolute
+                        // are epsilon multipliers (tol = eps * k * mult),
+                        // same as the single-GEMM harness — not literal
+                        // overrides (a relative override of 100 accepts
+                        // almost any finite result).
                         MatrixCompareOptions compare_opts =
                             MatrixCompareOptions::Fast();
                         if (g_verbosity_level >= VerbosityLevel::BASIC) {

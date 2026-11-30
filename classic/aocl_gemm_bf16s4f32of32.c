@@ -31,8 +31,8 @@
  * * C
  * - A: bfloat16, B: signed 4-bit (s4) quantized, C: float or bfloat16.
  * - B must be provided in reordered format.
- * - S4 to BF16 dequantization is done via pre-ops in the framework
- *   before the micro-kernel.
+ * - S4 to BF16 dequantization is either pre-widen (packsclb then BF16 JIT)
+ *   or in-kernel (jitGEMMBF16S4); a null JIT handle is a hard error.
  * - Zero-point (asymmetric WOQ) is not supported, only scale factor is
  * required.
  * - metadata->b_quant_op->group_size must match aocl_reorder_bf16s4f32of32 /
@@ -81,11 +81,13 @@ aocl_gemm_bf16s4f32of32(const char      order,
     DLP_METADATA_SET_ERROR(metadata,
                            DLP_CLSC_SUCCESS); // Set default error to success.
 
-    // AVX512-BF16 selects the bf16 kernel. Nibble widening additionally
-    // needs AVX512-VBMI and GFNI, which are independent of AVX512-BF16.
+    // AVX512-BF16 selects the bf16 kernel. packsclb / in-kernel s4 widen use
+    // VBMI (vpmultishiftqb) + an F32 LUT — not GFNI (that is s8s4-only).
+    // AVX512-VL is required for EVEX-YMM fringe / classic paths.
     if ((dlp_cpuid_is_avx512bf16_configured() == FALSE)
-        || (dlp_cpuid_is_nibble_widen_supported() == FALSE)) {
-        dlp_print_msg(" AVX512_BF16, AVX512_VBMI and GFNI are required, "
+        || (dlp_cpuid_is_avx512vbmi_supported() == FALSE)
+        || (dlp_cpuid_is_avx512vl_supported() == FALSE)) {
+        dlp_print_msg(" AVX512_BF16, AVX512_VBMI and AVX512_VL are required, "
                       "cannot perform bf16s4f32 gemm.",
                       __FILE__, __LINE__);
         DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_NOT_SUPPORTED);
@@ -105,10 +107,13 @@ aocl_gemm_bf16s4f32of32(const char      order,
     }
 
     if (metadata == NULL) {
+        // WOQ requires metadata; error_hndl is inside metadata, so a NULL
+        // pointer cannot be reported to the caller (void API).
         dlp_print_msg(
             " Required parameters for WOQ GEMM through metadata are missing. "
             "Exiting..",
             __FILE__, __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_NULL_POINTER);
         goto err_hndl;
     }
 
@@ -181,12 +186,25 @@ aocl_gemm_bf16s4f32of32(const char      order,
     }
 
     // Convert post op struct to post op linked list format.
-    dlp_gemm_post_op post_op_list[AOCL_DLP_MAX_POST_OPS];
+    // +1 for GLU terminal ops (same contract as plain BF16 GEMM).
+    dlp_gemm_post_op post_op_list[AOCL_DLP_MAX_POST_OPS + 1];
     err = dlp_gemm_translate_to_post_ops_list(metadata, post_op_list, (void*)c,
                                               (void*)(&order), m, n);
     if (err != DLP_CLSC_SUCCESS) {
         dlp_print_msg(" Failed to translate post ops list. Invalid post ops.",
                       __FILE__, __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, err);
+        goto err_hndl;
+    }
+
+    md_t term_glu_offset =
+        (metadata != NULL)
+            ? ((metadata->seq_length > 0) ? metadata->seq_length : 0)
+            : 0;
+    err =
+        dlp_gemm_translate_glu_term_op(metadata, post_op_list + term_glu_offset,
+                                       post_op_list, (void*)(&order), m, n);
+    if (err != DLP_CLSC_SUCCESS) {
         DLP_METADATA_SET_ERROR(metadata, err);
         goto err_hndl;
     }
@@ -214,6 +232,8 @@ aocl_gemm_bf16s4f32of32(const char      order,
     lcntx_l.thread_info.jc_ways     = rntm_g.jc_ways;
 
     // DE chooses pre-widen (BF16 JIT after packsclb) vs in-kernel widen.
+    // s4 follows the shape rule; JIT-only ops force pre-widen for
+    // u4 only (s4 in-kernel JIT can serve GLU).
     lcntx_l.dlp_quant_kernel_hndl.kernel_base = NULL;
     dlp_init_and_get_gemm_quant_kernel_hndl(
         DLP_KERNEL_BF16S4F32OF32, order, mtag_a, mtag_b, m, n, k, rs_a, cs_a,
@@ -224,27 +244,10 @@ aocl_gemm_bf16s4f32of32(const char      order,
     rntm_g.ic_ways = lcntx_l.thread_info.ic_ways;
     rntm_g.jc_ways = lcntx_l.thread_info.jc_ways;
 
-    // Pre-widen generates via the bf16s4 quant JIT. A null handle here means
-    // generation failed — same hard fail as aocl_gemm_bf16bf16f32of32. In-
-    // kernel widen may leave kernel_base null and fall back to classic.
-    if ((lcntx_l.dlp_quant_kernel_hndl.kernel_base == NULL)
-        && (lcntx_l.dlp_quant_kernel_hndl.nibble_widen_site
-            != DLP_NIBBLE_WIDEN_IN_KERNEL)) {
+    // Pre-widen and in-kernel s4 both require a JIT kernel (BF16 or
+    // jitGEMMBF16S4). Null means generation failed.
+    if (lcntx_l.dlp_quant_kernel_hndl.kernel_base == NULL) {
         DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_JIT_KERNEL);
-        goto err_hndl;
-    }
-
-    // Defense-in-depth: if JIT init failed AND the post-op list contains an
-    // op_code unsupported by the classic kernel, the 5-loop's classic
-    // fallback would crash on goto *post_ops_labels[op_code]. Reject cleanly
-    // in that combination; classic-supported post-ops can still proceed via
-    // the existing fallback. In-kernel + JIT-only is also refused by the DE.
-    if ((lcntx_l.dlp_quant_kernel_hndl.kernel_base == NULL)
-        && (dlp_gemm_post_op_list_has_jit_only_op(post_op_list) == true)) {
-        dlp_print_msg(" Requested post-op is not supported in the "
-                      "classic kernel.",
-                      __FILE__, __LINE__);
-        DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_NOT_SUPPORTED);
         goto err_hndl;
     }
 
@@ -293,11 +296,12 @@ aocl_gemm_bf16s4f32obf16(const char      order,
     DLP_METADATA_SET_ERROR(metadata,
                            DLP_CLSC_SUCCESS); // Set default error to success.
 
-    // AVX512-BF16 selects the bf16 kernel. Nibble widening additionally
-    // needs AVX512-VBMI and GFNI, which are independent of AVX512-BF16.
+    // AVX512-BF16 selects the bf16 kernel. packsclb / in-kernel s4 widen use
+    // VBMI (vpmultishiftqb) + an F32 LUT. AVX512-VL for EVEX-YMM paths.
     if ((dlp_cpuid_is_avx512bf16_configured() == FALSE)
-        || (dlp_cpuid_is_nibble_widen_supported() == FALSE)) {
-        dlp_print_msg(" AVX512_BF16, AVX512_VBMI and GFNI are required, "
+        || (dlp_cpuid_is_avx512vbmi_supported() == FALSE)
+        || (dlp_cpuid_is_avx512vl_supported() == FALSE)) {
+        dlp_print_msg(" AVX512_BF16, AVX512_VBMI and AVX512_VL are required, "
                       "cannot perform bf16s4f32obf16 gemm.",
                       __FILE__, __LINE__);
         DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_NOT_SUPPORTED);
@@ -318,10 +322,13 @@ aocl_gemm_bf16s4f32obf16(const char      order,
     }
 
     if (metadata == NULL) {
+        // WOQ requires metadata; error_hndl is inside metadata, so a NULL
+        // pointer cannot be reported to the caller (void API).
         dlp_print_msg(
             " Required parameters for WOQ GEMM through metadata are missing. "
             "Exiting..",
             __FILE__, __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_NULL_POINTER);
         goto err_hndl;
     }
 
@@ -395,13 +402,26 @@ aocl_gemm_bf16s4f32obf16(const char      order,
     }
 
     // Convert post op struct to post op linked list format.
-    dlp_gemm_post_op post_op_list[AOCL_DLP_MAX_POST_OPS];
+    // +1 for GLU terminal ops (same contract as plain BF16 GEMM).
+    dlp_gemm_post_op post_op_list[AOCL_DLP_MAX_POST_OPS + 1];
     err = dlp_gemm_translate_to_post_ops_list(metadata, post_op_list, (void*)c,
                                               (void*)(&order), m, n);
 
     if (err != DLP_CLSC_SUCCESS) {
         dlp_print_msg(" Failed to translate post ops list. Invalid post ops.",
                       __FILE__, __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, err);
+        goto err_hndl;
+    }
+
+    md_t term_glu_offset =
+        (metadata != NULL)
+            ? ((metadata->seq_length > 0) ? metadata->seq_length : 0)
+            : 0;
+    err =
+        dlp_gemm_translate_glu_term_op(metadata, post_op_list + term_glu_offset,
+                                       post_op_list, (void*)(&order), m, n);
+    if (err != DLP_CLSC_SUCCESS) {
         DLP_METADATA_SET_ERROR(metadata, err);
         goto err_hndl;
     }
@@ -429,6 +449,8 @@ aocl_gemm_bf16s4f32obf16(const char      order,
     lcntx_l.thread_info.jc_ways     = rntm_g.jc_ways;
 
     // DE chooses pre-widen (BF16 JIT after packsclb) vs in-kernel widen.
+    // s4 in-kernel JIT can serve JIT-only ops (incl. GLU); choosePreWiden
+    // follows the shape rule only (no jit_only force — that is u4-only).
     lcntx_l.dlp_quant_kernel_hndl.kernel_base = NULL;
     dlp_init_and_get_gemm_quant_kernel_hndl(
         DLP_KERNEL_BF16S4F32OBF16, order, mtag_a, mtag_b, m, n, k, rs_a, cs_a,
@@ -439,27 +461,10 @@ aocl_gemm_bf16s4f32obf16(const char      order,
     rntm_g.ic_ways = lcntx_l.thread_info.ic_ways;
     rntm_g.jc_ways = lcntx_l.thread_info.jc_ways;
 
-    // Pre-widen generates via the bf16s4 quant JIT. A null handle here means
-    // generation failed — same hard fail as aocl_gemm_bf16bf16f32of32. In-
-    // kernel widen may leave kernel_base null and fall back to classic.
-    if ((lcntx_l.dlp_quant_kernel_hndl.kernel_base == NULL)
-        && (lcntx_l.dlp_quant_kernel_hndl.nibble_widen_site
-            != DLP_NIBBLE_WIDEN_IN_KERNEL)) {
+    // Pre-widen and in-kernel s4 both require a JIT kernel (BF16 or
+    // jitGEMMBF16S4). Null means generation failed.
+    if (lcntx_l.dlp_quant_kernel_hndl.kernel_base == NULL) {
         DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_JIT_KERNEL);
-        goto err_hndl;
-    }
-
-    // Defense-in-depth: if JIT init failed AND the post-op list contains an
-    // op_code unsupported by the classic kernel, the 5-loop's classic
-    // fallback would crash on goto *post_ops_labels[op_code]. Reject cleanly
-    // in that combination; classic-supported post-ops can still proceed via
-    // the existing fallback. In-kernel + JIT-only is also refused by the DE.
-    if ((lcntx_l.dlp_quant_kernel_hndl.kernel_base == NULL)
-        && (dlp_gemm_post_op_list_has_jit_only_op(post_op_list) == true)) {
-        dlp_print_msg(" Requested post-op is not supported in the "
-                      "classic kernel.",
-                      __FILE__, __LINE__);
-        DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_NOT_SUPPORTED);
         goto err_hndl;
     }
 

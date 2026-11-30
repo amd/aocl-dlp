@@ -37,6 +37,10 @@
 #                                          api_smoke_f32_elementwise_activations
 #             Matrix-Add / Matrix-Mul .... api_smoke_matrix_add_mul
 #             GLU-GATED_SWIGLU(_AND_MUL) . api_smoke_glu_and_mul / _swiglu
+#             WOQ+GLU ................... api_smoke_woq_bf16s4_glu /
+#                                          _prewiden / _fringe / _multi_kc;
+#                                          api_smoke_woq_bf16u4_glu /
+#                                          _fringe
 #             int8 downscale (Scale+ZP) .. api_smoke_s8s8_downscale
 #   s8s8..._sym_quant (GroupScale) .. api_smoke_groupscale_s8s8
 #   odd / fringe dimensions ......... api_smoke_f32_odd_dims,
@@ -370,8 +374,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -397,8 +401,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -428,8 +432,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -455,8 +459,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -482,8 +486,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -514,8 +518,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -541,8 +545,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -570,8 +574,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -599,8 +603,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -628,8 +632,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -657,8 +661,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -686,8 +690,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -720,8 +724,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -1150,8 +1154,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -1180,8 +1184,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -1211,8 +1215,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -1240,8 +1244,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -1274,8 +1278,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -1301,8 +1305,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 100.0
-      absolute: 50.0
+      relative: 2.0
+      absolute: 1.0
     post_operations:
       cartesian: false
       operations:
@@ -1337,8 +1341,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 10.0
-      absolute: 5.0
+      relative: 5.0
+      absolute: 2.0
     post_operations:
       cartesian: false
       operations:
@@ -1364,8 +1368,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 10.0
-      absolute: 5.0
+      relative: 5.0
+      absolute: 2.0
     post_operations:
       cartesian: false
       operations:
@@ -1397,8 +1401,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 20.0
-      absolute: 10.0
+      relative: 5.0
+      absolute: 2.0
     post_operations:
       cartesian: false
       operations:
@@ -1425,8 +1429,8 @@ gemm_tests:
     mtagA: ["none"]
     mtagB: ["reorder"]
     tolerances:
-      relative: 20.0
-      absolute: 10.0
+      relative: 5.0
+      absolute: 2.0
     post_operations:
       cartesian: false
       operations:
@@ -1551,6 +1555,243 @@ gemm_tests:
             bias_type: ["f32"]
             bias_dim: ["n"]
         - type: "GLU-GATED_SWIGLU_AND_MUL"
+
+  # --------------------------------------------------------------------------
+  # WOQ + terminal GLU. n must be even (n = 2I).
+  # bf16s4: m < MC(144) => in-kernel widen; m >= MC => pre-widen.
+  # bf16u4: GLU forces pre-widen (classic in-kernel cannot serve JIT-only ops).
+  # --------------------------------------------------------------------------
+  - name: "api_smoke_woq_bf16s4_glu"
+    a_type: ["bf16"]
+    b_type: ["s4"]
+    c_type: ["f32", "bf16"]
+    acc_type: ["f32"]
+    storage_format: ["row-major"]
+    transA: [false]
+    transB: [false]
+    m: [16]
+    n: [32, 64]
+    k: [64]
+    alpha: [1.0]
+    beta: [0.0]
+    mtagA: ["none"]
+    mtagB: ["reorder"]
+    fill_value:
+      lb: -8.0
+      ub: 8.0
+      dist: "uniform"
+      force_int_distribution: false
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+        - type: "GLU-GATED_SWIGLU"
+
+  # Terminal GATED_SWIGLU_AND_MUL on the in-kernel s4 path (specialized
+  # half-width store, same contract as plain BF16 GLU-AND-MUL).
+  - name: "api_smoke_woq_bf16s4_glu_and_mul"
+    a_type: ["bf16"]
+    b_type: ["s4"]
+    c_type: ["f32", "bf16"]
+    acc_type: ["f32"]
+    storage_format: ["row-major"]
+    transA: [false]
+    transB: [false]
+    m: [16]
+    n: [32, 64]
+    k: [64]
+    alpha: [1.0]
+    beta: [0.0]
+    mtagA: ["none"]
+    mtagB: ["reorder"]
+    fill_value:
+      lb: -8.0
+      ub: 8.0
+      dist: "uniform"
+      force_int_distribution: false
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+        - type: "GLU-GATED_SWIGLU_AND_MUL"
+
+  - name: "api_smoke_woq_bf16s4_glu_prewiden"
+    a_type: ["bf16"]
+    b_type: ["s4"]
+    c_type: ["f32", "bf16"]
+    acc_type: ["f32"]
+    storage_format: ["row-major"]
+    transA: [false]
+    transB: [false]
+    m: [144]
+    n: [32]
+    k: [64]
+    alpha: [1.0]
+    beta: [0.0]
+    mtagA: ["none"]
+    mtagB: ["reorder"]
+    fill_value:
+      lb: -8.0
+      ub: 8.0
+      dist: "uniform"
+      force_int_distribution: false
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+        - type: "GLU-GATED_SWIGLU"
+
+  - name: "api_smoke_woq_bf16u4_glu"
+    a_type: ["bf16"]
+    b_type: ["u4"]
+    c_type: ["f32", "bf16"]
+    acc_type: ["f32"]
+    storage_format: ["row-major"]
+    transA: [false]
+    transB: [false]
+    m: [16]
+    n: [32, 64]
+    k: [64]
+    alpha: [1.0]
+    beta: [0.0]
+    mtagA: ["none"]
+    mtagB: ["reorder"]
+    fill_value:
+      lb: -8.0
+      ub: 8.0
+      dist: "uniform"
+      force_int_distribution: false
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+            b_zp_type: ["s8"]
+            b_zp_granularity: ["PER_CHANNEL"]
+        - type: "GLU-GATED_SWIGLU"
+
+  - name: "api_smoke_woq_bf16s4_glu_fringe"
+    a_type: ["bf16"]
+    b_type: ["s4"]
+    c_type: ["f32"]
+    acc_type: ["f32"]
+    storage_format: ["row-major"]
+    transA: [false]
+    transB: [false]
+    m: [12]
+    n: [50]
+    k: [64]
+    alpha: [1.0]
+    beta: [0.0]
+    mtagA: ["none"]
+    mtagB: ["reorder"]
+    fill_value:
+      lb: -8.0
+      ub: 8.0
+      dist: "uniform"
+      force_int_distribution: false
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+        - type: "GLU-GATED_SWIGLU"
+
+  - name: "api_smoke_woq_bf16u4_glu_fringe"
+    a_type: ["bf16"]
+    b_type: ["u4"]
+    c_type: ["f32"]
+    acc_type: ["f32"]
+    storage_format: ["row-major"]
+    transA: [false]
+    transB: [false]
+    m: [12]
+    n: [50]
+    k: [64]
+    alpha: [1.0]
+    beta: [0.0]
+    mtagA: ["none"]
+    mtagB: ["reorder"]
+    fill_value:
+      lb: -8.0
+      ub: 8.0
+      dist: "uniform"
+      force_int_distribution: false
+    tolerances:
+      relative: 2.0
+      absolute: 1.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+            b_zp_type: ["s8"]
+            b_zp_granularity: ["PER_CHANNEL"]
+        - type: "GLU-GATED_SWIGLU"
+
+  # k > Zen4/5/6 table KC (4096) so intermediate KC panels store raw C and
+  # only the last panel runs GLU into D.
+  - name: "api_smoke_woq_bf16s4_glu_multi_kc"
+    a_type: ["bf16"]
+    b_type: ["s4"]
+    c_type: ["f32"]
+    acc_type: ["f32"]
+    storage_format: ["row-major"]
+    transA: [false]
+    transB: [false]
+    m: [6]
+    n: [32]
+    k: [4160]
+    alpha: [1.0]
+    beta: [0.0]
+    mtagA: ["none"]
+    mtagB: ["reorder"]
+    fill_value:
+      lb: -8.0
+      ub: 8.0
+      dist: "uniform"
+      force_int_distribution: false
+    tolerances:
+      relative: 5.0
+      absolute: 2.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "WOQ"
+          params:
+            b_scale_type: ["f32"]
+            b_scale_granularity: ["PER_CHANNEL"]
+        - type: "GLU-GATED_SWIGLU"
 
   # GroupScale (sym_quant): s8 x s8 -> f32 (aocl_gemm_s8s8s32of32_sym_quant).
   # B reordered; PER_GROUP SF, group_size == k (single group).

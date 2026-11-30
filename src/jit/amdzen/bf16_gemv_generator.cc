@@ -736,7 +736,9 @@ jitBF16GEMVN1<KType>::scaleYWithBeta(int mSize)
     // k > KC even when beta = 0. Hence, broadcasting beta and checking if
     // it is actually zero during run-time. This conforms to the standard of
     // avoiding accesses to C when beta = 0.
+    // vucomiss sets ZF for unordered too; jp so NaN beta still scales Y.
     Xbyak::Label l_skip_beta_scale;
+    Xbyak::Label l_beta_nonzero;
     int          betaRegIdx    = xBaseIdx;
     int          scratchRegIdx = tmpBaseIdx;
     mov(regKIter, ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, beta)]);
@@ -744,7 +746,9 @@ jitBF16GEMVN1<KType>::scaleYWithBeta(int mSize)
     vxorps(RegType(scratchRegIdx), RegType(scratchRegIdx),
            RegType(scratchRegIdx));
     vucomiss(Xbyak::Xmm(betaRegIdx), Xbyak::Xmm(scratchRegIdx));
+    jp(l_beta_nonzero, T_NEAR);
     je(l_skip_beta_scale, T_NEAR);
+    L(l_beta_nonzero);
 
     if (betaScalingType != dlp::kernel_frame::scalingType::zero) {
         mov(regTmpYptr, regYptr);
@@ -1877,7 +1881,10 @@ dlp::jit::jitGeneratorError
 jitBF16GEMVM1<KType>::scaleYWithBeta(int n_size)
 {
     inLocalLabel();
-    Xbyak::Label label_beta_scale, label_beta_scale_end;
+    // label_beta_scale is the F32-workspace entry for BF16-output kernels
+    // below; use a distinct label for the NaN/nonzero fallthrough after
+    // vucomiss so Xbyak does not see ERR_LABEL_IS_REDEFINED.
+    Xbyak::Label label_beta_nonzero, label_beta_scale, label_beta_scale_end;
 
     bool isBetaZero = (betaScalingType == dlp::kernel_frame::scalingType::zero);
     bool isBetaOne  = (betaScalingType == dlp::kernel_frame::scalingType::one);
@@ -1890,6 +1897,7 @@ jitBF16GEMVM1<KType>::scaleYWithBeta(int n_size)
         // k > KC even when beta = 0. Hence, broadcasting beta and checking if
         // it is actually zero during run-time. This conforms to the standard of
         // avoiding accesses to C when beta = 0.
+        // vucomiss sets ZF for unordered too; jp so NaN beta still scales Y.
         int betaRegIdx    = xBaseIdx;
         int scratchRegIdx = tmpBaseIdx;
         mov(regKIter,
@@ -1898,7 +1906,9 @@ jitBF16GEMVM1<KType>::scaleYWithBeta(int n_size)
         vxorps(RegType(scratchRegIdx), RegType(scratchRegIdx),
                RegType(scratchRegIdx));
         vucomiss(Xbyak::Xmm(betaRegIdx), Xbyak::Xmm(scratchRegIdx));
+        jp(label_beta_nonzero, T_NEAR);
         je(label_beta_scale_end, T_NEAR);
+        L(label_beta_nonzero);
 
         // broadcast beta
         if (!isBetaOne) {

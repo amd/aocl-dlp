@@ -30,6 +30,8 @@
 
 #include "aocl_dlp_config.h"
 
+#include "bf16s4_gemm_generator.hh"
+#include "cpu_utils/cpu_features.hh"
 #include "jit_register/jit_register.hh"
 #include "s8_gemm_quant_generator.hh"
 #include "s8_gemv_quant_generator.hh"
@@ -618,5 +620,378 @@ jitAmdZenGemmQuant::clone()
 
 DLP_REGISTER_STATIC_GEMM_QUANT_JIT_GENERATOR(jitAmdZenGemmQuant,
                                              "dlp_amdzen_gemm_quant_jit");
+
+// Advertise bf16×{s4,u4} WOQ datatypes. Shared ISA is AVX-512 BF16 + VBMI +
+// VL (packsclb / reorder / classic EVEX-YMM / compact-s4 YMM fringe). s4
+// packsclb and in-kernel use an F32 nibble LUT (no GFNI).
+jitAmdZenBF16Woq::jitAmdZenBF16Woq()
+    : mKernelDatatypes({ dlp::kernel_frame::kernelDatatype::bf16s4f32of32,
+                         dlp::kernel_frame::kernelDatatype::bf16s4f32obf16,
+                         dlp::kernel_frame::kernelDatatype::bf16u4f32of32,
+                         dlp::kernel_frame::kernelDatatype::bf16u4f32obf16 })
+    , mIsaFeaturesRequired({ dlp::cpu_utils::isaFeature::avx512bf16 })
+    , kType(utils::kernelInstrType::none)
+    , numElemsPerReg(1) // Initialise to 1 to avoid div-by-zero.
+{
+    mIsaFeaturesRequired.push_back(dlp::cpu_utils::isaFeature::avx512f);
+    mIsaFeaturesRequired.push_back(dlp::cpu_utils::isaFeature::avx512bw);
+    mIsaFeaturesRequired.push_back(dlp::cpu_utils::isaFeature::avx512vbmi);
+    mIsaFeaturesRequired.push_back(dlp::cpu_utils::isaFeature::avx512vl);
+}
+
+// Drop owned Xbyak blobs; kernelCodeBlocks only alias those blobs.
+jitAmdZenBF16Woq::~jitAmdZenBF16Woq()
+{
+    codeGenerators.clear();
+    for (auto& block : kernelCodeBlocks) {
+        block = nullptr;
+    }
+}
+
+// Full-NR tile width used by execute to split N into full pieces + remainder.
+int
+jitAmdZenBF16Woq::getProcessBlockSize() const
+{
+    switch (kType) {
+        case utils::kernelInstrType::avx512_zmm_32_reg:
+            return static_cast<int>(NR);
+        default:
+            return 0;
+    }
+}
+
+// Only avx512_zmm_bf16_favour is supported; other prefs leave kType as none.
+void
+jitAmdZenBF16Woq::setGeneratorKernelMetaInfo(
+    dlp::kernel_frame::kernelInstrPreference kInstPref)
+{
+    kType = utils::kernelInstrType::none;
+    switch (kInstPref) {
+        case dlp::kernel_frame::kernelInstrPreference::avx512_zmm_bf16_favour: {
+            kType = utils::kernelInstrType::avx512_zmm_32_reg;
+            // NR is counted in F32 accumulator lanes (16 per ZMM).
+            numElemsPerReg =
+                traits::ArchitectureTraits<
+                    utils::kernelInstrType::avx512_zmm_32_reg>::regBytes
+                / static_cast<int>(sizeof(float));
+            break;
+        }
+
+        default:
+            break;
+    }
+}
+
+// If B is pre-widened, construct jitAmdZenBF16 and generate vanilla BF16
+// kernels. Otherwise emit an MR x NR grid of jitGEMMBF16S4 compact-s4 kernels.
+// GEMV (MR==1 or NR==1) is not generated on the in-kernel path.
+dlp::jit::jitGeneratorError
+jitAmdZenBF16Woq::generateAllKernels(
+    const dlp::jit::gemmQuantJitGeneratorContext& jI)
+{
+    dlp::jit::jitGeneratorError err = dlp::jit::jitGeneratorError::error;
+
+    const dlp::kernel_frame::quantKernelInfo& qKI = jI.kI;
+
+    MR              = qKI.base.mr;
+    NR              = qKI.base.nr;
+    KC              = qKI.base.kc;
+    K_UNROLL        = qKI.base.k_unroll;
+    PREFETCH_C_DIST = qKI.base.prefetch_c_dist;
+    c_downscale     = qKI.base.c_downscale;
+    a_scale_type    = qKI.aQuant.scale.storeDt;
+    b_scale_type    = qKI.bQuant.scale.storeDt;
+    bNibblesInKernel =
+        (qKI.bQuant.mode
+         == dlp::kernel_frame::opQuantMode::widenDequantInKernel);
+
+    setGeneratorKernelMetaInfo(qKI.base.kInstPref);
+
+    // Pre-widened B is ordinary packed BF16. Delegate generate (and later
+    // execute) to the BF16 orchestrator so GEMM and GEMV stay in one place.
+    if (!bNibblesInKernel) {
+        mBf16Gen = std::make_unique<jitAmdZenBF16>();
+        dlp::jit::gemmJitGeneratorContext bf16Ctx(qKI.base);
+        return (*mBf16Gen)(bf16Ctx);
+    }
+
+    // In-kernel JIT is signed-s4 only. u4 keeps the classic intrinsic path.
+    if (qKI.bQuant.src_type != dlp::kernel_frame::DataType::s4) {
+        return dlp::jit::jitGeneratorError::notSupported;
+    }
+
+    int processBlockSize = getProcessBlockSize();
+    if (processBlockSize <= 0) {
+        return dlp::jit::jitGeneratorError::notSupported;
+    }
+
+    // In-kernel emits a compact-s4 GEMM grid only. Skinny m==1/n==1 use the
+    // same choosePreWiden rule as GEMM: pre-widen → BF16 GEMV tiles; in-kernel
+    // → table MR/NR (this path). Reject MR==1/NR==1 so a stray GEMV-tiled
+    // in-kernel key fails closed instead of generating a broken grid.
+    if ((MR == 1) || (NR == 1)) {
+        return dlp::jit::jitGeneratorError::notSupported;
+    }
+
+    numNRVariants     = (processBlockSize / numElemsPerReg) + 1;
+    numMRVariants     = MR;
+    numKernelVariants = numMRVariants * numNRVariants;
+
+    kernelCodeBlocks.resize(numKernelVariants);
+
+    // Seed generatorParams (vanilla microkernel) from the composed base.
+    utils::generatorParams baseParams(
+        0, 0, static_cast<int>(qKI.base.k_unroll),
+        static_cast<int>(PREFETCH_C_DIST), c_downscale, 1, false, false, false,
+        qKI.base.alphaScalingType, qKI.base.betaScalingType, kType);
+
+    // Carry the post-full-K ops (base.kOpsArr)
+    for (std::size_t ii = 0; ii < qKI.base.kOpsArrSize; ++ii) {
+        baseParams.kernelOps.push_back(qKI.base.kOpsArr[ii]);
+        baseParams.storeHalfWidthResults |=
+            dlp::kernel_frame::isShapeChangingOp(qKI.base.kOpsArr[ii].type);
+    }
+
+    for (iter_t mr = 0; mr < numMRVariants; mr++) {
+        for (iter_t nr = 0; nr < numNRVariants; nr++) {
+            [[maybe_unused]] utils::quantGeneratorParams params(baseParams);
+
+            params.base.MR    = (mr == 0) ? MR : mr;
+            params.base.mLoop = (mr == 0);
+
+            params.base.NR      = nr * numElemsPerReg;
+            params.base.useMask = (nr == 0);
+
+            params.base.numMaskRegs = (params.base.useMask) ? 1 : 0;
+
+            params.aQuant = qKI.aQuant;
+            params.bQuant = qKI.bQuant;
+
+            std::unique_ptr<Xbyak::CodeGenerator> gen;
+            switch (kType) {
+                case utils::kernelInstrType::avx512_zmm_32_reg: {
+                    auto g = std::make_unique<GEMMcodeGenerator::jitGEMMBF16S4<
+                        utils::kernelInstrType::avx512_zmm_32_reg>>(
+                        utils::JIT_KERNEL_SIZE);
+                    err = g->generateKernel(params);
+                    gen = std::move(g);
+                    break;
+                }
+                default:
+                    err = dlp::jit::jitGeneratorError::error;
+                    break;
+            }
+            if (err != dlp::jit::jitGeneratorError::success) {
+                goto cleanup;
+            }
+
+            gen->ready();
+            kernelCodeBlocks[mr * numNRVariants + nr] =
+                const_cast<void*>(static_cast<const void*>(gen->getCode()));
+            codeGenerators.push_back(std::move(gen));
+
+            DLP_ENABLE_JIT_DUMP_AND_MONITOR(
+                kernelCodeBlocks[mr * numNRVariants + nr],
+                utils::JIT_KERNEL_SIZE, "jit_bf16s4_gemm_kernel",
+                params.base.MR, params.base.NR, params.base.useMask,
+                static_cast<int>(mr * numNRVariants + nr));
+        }
+    }
+
+    return dlp::jit::jitGeneratorError::success;
+
+cleanup:
+    codeGenerators.clear();
+    for (auto& block : kernelCodeBlocks) {
+        block = nullptr;
+    }
+    return err;
+}
+
+// Compact-s4 GEMM execute. N is split here (full NR panels then a masked
+// remainder), so the kernel never walks N with gemmParams::nIter/nLeft the
+// way vanilla k=1 GEMM does. Those slots, plus kIterAP (vanilla BF16 "K after
+// C-prefetch"), are therefore idle and are reused for the in-kernel group
+// loop — same overlay as jitAmdZenGemmQuant:
+//   nIter       = number of K-groups in this tile
+//   nLeft       = starting group index (pre_op_b_i / group_size)
+//   kIterAP     = K-pairs per full group (group_size / BF16_PACK)
+//   kIterAPLast = K-pairs in the last (possibly short) group
+// kIterBP/kLeft* still describe the single-group K unroll (group_size == k).
+dlp::kernels::kernelError
+jitAmdZenBF16Woq::executeWidenInKernel(dlp::kernels::gemmParams* params)
+{
+    int processBlockSize = getProcessBlockSize();
+    if (processBlockSize <= 0) {
+        return dlp::kernels::kernelError::error;
+    }
+    // Packed s4 stores two nibbles per byte along K.
+    constexpr md_t bByteDiv = 2;
+
+    md_t mFullPieces    = params->m / MR;
+    md_t mPartialPieces = params->m % MR;
+
+    params->kIterBP   = params->k / (K_UNROLL * BF16_PACK);
+    params->kLeft     = params->k % (K_UNROLL * BF16_PACK);
+    params->kLeftIter = params->kLeft / BF16_PACK;
+    params->kLeftRem  = params->kLeft % BF16_PACK;
+    params->kLeftmask = (1 << params->kLeftRem) - 1;
+
+    md_t group_size = params->preKernelOpsAttr.group_size;
+    if (group_size == 0) {
+        group_size = params->k;
+    }
+    params->nIter   = (params->k + group_size - 1) / group_size;
+    params->nLeft   = params->preKernelOpsAttr.pre_op_b_i / group_size;
+    params->kIterAP = group_size / BF16_PACK;
+
+    md_t lastGroupK     = params->k - (params->nIter - 1) * group_size;
+    params->kIterAPLast = lastGroupK / BF16_PACK;
+
+    float* c_jr = static_cast<float*>(params->c);
+    md_t   n    = params->n;
+
+    params->psA = MR * params->psA;
+
+    md_t og_post_op_c_i = (params->kernelOpsAttr).post_op_c_i;
+    md_t og_pre_op_b_j  = (params->preKernelOpsAttr).pre_op_b_j;
+
+    // Split N in C++: full register-width panels, then a masked remainder.
+    // Kernel index = mr_variant * numNRVariants + nr_variant.
+    md_t nBlockSize  = (n >= processBlockSize) ? processBlockSize : n;
+    md_t nFullpieces = nBlockSize / numElemsPerReg;
+    md_t nRemainder  = nBlockSize % numElemsPerReg;
+
+    int16_t* aPtr = static_cast<int16_t*>(params->a);
+
+    if (nFullpieces > 0) {
+        md_t elementsToProcess = nFullpieces * numElemsPerReg;
+        params->rsB = nFullpieces * numElemsPerReg * BF16_PACK / bByteDiv;
+
+        params->a = aPtr;
+        params->c = c_jr;
+        params->n = elementsToProcess;
+
+        md_t kernel_n_idx = nFullpieces;
+        if (params->m >= MR) {
+            params->mIter             = mFullPieces;
+            int               ker_idx = 0 * numNRVariants + kernel_n_idx;
+            utils::jit_kernel kernel =
+                reinterpret_cast<utils::jit_kernel>(kernelCodeBlocks[ker_idx]);
+
+            DLP_JIT_DEBUG_HELPER_BREAK(reinterpret_cast<void*>(kernel));
+            kernel(params);
+        }
+        if (mPartialPieces) {
+            (params->a) = (int16_t*)(params->a) + mFullPieces * params->psA;
+            (params->c) = utils::offsetOrNull((float*)(params->c),
+                                              mFullPieces * MR * params->rsC);
+            (params->kernelOpsAttr).post_op_c_i =
+                og_post_op_c_i + mFullPieces * MR;
+            int ker_idx = mPartialPieces * numNRVariants + kernel_n_idx;
+            utils::jit_kernel kernel =
+                reinterpret_cast<utils::jit_kernel>(kernelCodeBlocks[ker_idx]);
+
+            DLP_JIT_DEBUG_HELPER_BREAK(reinterpret_cast<void*>(kernel));
+            kernel(params);
+        }
+
+        md_t k_updated = ((params->k + BF16_PACK - 1) / BF16_PACK) * BF16_PACK;
+        params->b =
+            (int8_t*)(params->b) + elementsToProcess * k_updated / bByteDiv;
+
+        c_jr = utils::offsetOrNull(c_jr, elementsToProcess);
+        (params->kernelOpsAttr).post_op_c_j += elementsToProcess;
+        (params->kernelOpsAttr).post_op_c_i = og_post_op_c_i;
+        (params->preKernelOpsAttr).pre_op_b_j =
+            og_pre_op_b_j + elementsToProcess;
+
+        n -= elementsToProcess;
+    }
+
+    if (nRemainder > 0) {
+        params->a = aPtr;
+        params->c = c_jr;
+        params->n = nRemainder;
+
+        params->rsB = numElemsPerReg * BF16_PACK / bByteDiv;
+
+        if (kType == utils::kernelInstrType::avx512_zmm_32_reg) {
+            params->maskS32    = 0xFFFF >> (numElemsPerReg - nRemainder);
+            params->maskF32[0] = params->maskS32;
+        }
+
+        int kernel_n_idx = 0;
+        if (params->m >= MR) {
+            params->mIter             = mFullPieces;
+            int               ker_idx = 0 * numNRVariants + kernel_n_idx;
+            utils::jit_kernel kernel =
+                reinterpret_cast<utils::jit_kernel>(kernelCodeBlocks[ker_idx]);
+
+            DLP_JIT_DEBUG_HELPER_BREAK(reinterpret_cast<void*>(kernel));
+            kernel(params);
+        }
+        if (mPartialPieces) {
+            (params->a) = (int16_t*)(params->a) + mFullPieces * params->psA;
+            (params->c) = utils::offsetOrNull((float*)(params->c),
+                                              mFullPieces * MR * params->rsC);
+            (params->kernelOpsAttr).post_op_c_i =
+                og_post_op_c_i + mFullPieces * MR;
+            int ker_idx = mPartialPieces * numNRVariants + kernel_n_idx;
+            utils::jit_kernel kernel =
+                reinterpret_cast<utils::jit_kernel>(kernelCodeBlocks[ker_idx]);
+
+            DLP_JIT_DEBUG_HELPER_BREAK(reinterpret_cast<void*>(kernel));
+            kernel(params);
+            (params->kernelOpsAttr).post_op_c_i = og_post_op_c_i;
+        }
+    }
+
+    return dlp::kernels::kernelError::success;
+}
+
+// Dispatch: pre-widened B goes to jitAmdZenBF16; compact s4 GEMM goes to
+// executeWidenInKernel. Compact-s4 GEMV is not implemented.
+dlp::kernels::kernelError
+jitAmdZenBF16Woq::executeKernel(dlp::kernels::kernelParams* _params)
+{
+    if (!bNibblesInKernel) {
+        if (mBf16Gen == nullptr) {
+            return dlp::kernels::kernelError::error;
+        }
+        return mBf16Gen->executeKernel(_params);
+    }
+
+    if ((MR == 1) || (NR == 1)) {
+        return dlp::kernels::kernelError::error;
+    }
+
+    auto params = static_cast<dlp::kernels::gemmParams*>(_params);
+    return executeWidenInKernel(params);
+}
+
+std::vector<dlp::kernel_frame::kernelDatatype>&
+jitAmdZenBF16Woq::getKernelDatatypes()
+{
+    return mKernelDatatypes;
+}
+
+// avx512bf16 / f / bw / vbmi / vl, shared by every s4/u4 path; registration
+// rejects the whole generator when any is absent. GFNI is not required.
+std::vector<dlp::cpu_utils::isaFeature>&
+jitAmdZenBF16Woq::getIsaFeaturesRequired()
+{
+    return mIsaFeaturesRequired;
+}
+
+// Fresh instance; generated kernels are not copied.
+std::unique_ptr<dlp::jit::gemmQuantJitGenerator>
+jitAmdZenBF16Woq::clone()
+{
+    return std::make_unique<jitAmdZenBF16Woq>();
+}
+
+DLP_REGISTER_STATIC_GEMM_QUANT_JIT_GENERATOR(
+    jitAmdZenBF16Woq, "dlp_amdzen_gemm_quant_bf16woq_jit");
 
 } // namespace amdzen::gen

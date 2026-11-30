@@ -253,7 +253,11 @@
         }                                                                      \
     } while (0);
 
-/* Signed BF16S4 widening. Packers keep the bitwise macro above. */
+/* Signed BF16S4 classic-intrinsic GEMM path. Same VBMI multishift as the
+ * bitwise path, then GFNI affine sign-extend instead of SIGN_EXTEND bitwise
+ * ops. packsclb / JIT in-kernel use the F32-LUT macros below instead.
+ * Unsigned u4 keeps CVT_INT4_TO_INT8_*_MULTISHIFT with signed_scale == FALSE
+ * (no GFNI). */
 #define CVT_INT4_TO_INT8_64ELEM_MULTISHIFT_GFNI(input, output, shift_idx)      \
     do {                                                                       \
         /* Keep the high-nibble junk for GFNI: the affine ignores it. */       \
@@ -261,6 +265,45 @@
                                               _mm512_cvtepu32_epi64(input));   \
         SIGN_EXTEND_GFNI_64ELEM(output);                                       \
     } while (0);
+
+/* Signed s4 packsclb: VBMI multishift to nibble-bytes, then F32 LUT via
+ * vpermps (bits[3:0]; high-nibble junk ignored). LUT register is set in
+ * the packsclb kernels with _mm512_set_ps (nibble 0..15 → 0..7, -8..-1).
+ */
+#define CVT_INT4_TO_NIBBLE_BYTES_64ELEM(input, output, shift_idx)              \
+    do {                                                                       \
+        (output) = _mm512_multishift_epi64_epi8((shift_idx),                   \
+                                                _mm512_cvtepu32_epi64(input)); \
+    } while (0)
+
+/* VL-free YMM loads for packsclb. EVEX _mm256_maskz_loadu_epi{8,16} and
+ * _mm256_loadu_epi16 require AVX512VL; ZMM masked loads need only AVX512BW.
+ * Cast the lower 256 bits for existing YMM convert macros. Full unmasked 32B
+ * uses AVX2 _mm256_loadu_si256. */
+#define LOADU_YMM_EPI8_MASKZ(k, ptr)                                           \
+    (_mm512_castsi512_si256(                                                   \
+        _mm512_maskz_loadu_epi8((__mmask64)(k), (const void*)(ptr))))
+
+#define LOADU_YMM_EPI16_MASKZ(k, ptr)                                          \
+    (_mm512_castsi512_si256(                                                   \
+        _mm512_maskz_loadu_epi16((__mmask32)(k), (const void*)(ptr))))
+
+#define LOADU_YMM_EPI16(ptr)                                                   \
+    (_mm256_loadu_si256((const __m256i*)(const void*)(ptr)))
+
+/* Zero-extend 16 nibble-bytes to dword indices, LUT → f32, then * scale. */
+#define CVT_NIBBLE_F32_SCAL_16(in, idx, scale_reg, lut)                        \
+    (_mm512_mul_ps(                                                            \
+        _mm512_permutexvar_ps(                                                 \
+            _mm512_cvtepu8_epi32(_mm512_extracti32x4_epi32((in), (idx))),      \
+            (lut)),                                                            \
+        (scale_reg)))
+
+/* Signed s4 nibble (0..15) → f32 LUT for CVT_NIBBLE_F32_SCAL_16. */
+#define CREATE_S4_NIBBLE_F32_LUT(var_name)                                     \
+    __m512 var_name =                                                          \
+        _mm512_set_ps(-1.f, -2.f, -3.f, -4.f, -5.f, -6.f, -7.f, -8.f, 7.f,     \
+                      6.f, 5.f, 4.f, 3.f, 2.f, 1.f, 0.f)
 
 #define CREATE_CVT_INT4_INT8_PERM_IDX_64ELEM_ODD_LD(var_name)                  \
     const int64_t var_name[8] = { 0x0807060504030201, 0x100F0E0D0C0B0A09,      \
