@@ -310,6 +310,7 @@ aocl_gemm_bf16s8s32_impl(const char        order,
         dlp_print_msg(" Kernel handle is not initialized. Only supported for "
                       "JIT generated kernels.",
                       __FILE__, __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_JIT_KERNEL);
         goto err_hndl;
     }
 
