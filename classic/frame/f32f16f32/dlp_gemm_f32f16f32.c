@@ -140,7 +140,7 @@ DLP_GEMV(float, float16, float, f32f16f32of32)
             dlp_execute_kernel(&lcntx->dlp_kernel_hndl, mc0, 1, k, (float*)a_ic,
                                rs_a_use, cs_a_use, 1, (float16*)b_use, rs_b_use,
                                cs_b_use, 0, 0, c_use, rs_c, cs_c, (void*)&alpha,
-                               (void*)&beta, post_op_list, post_ops_attr);
+                               (void*)&beta, post_op_list, &post_ops_attr);
         }
 
         if (pack_b_buffer_fp16 != NULL) {
@@ -225,7 +225,7 @@ DLP_GEMV(float, float16, float, f32f16f32of32)
                                rs_a_use, cs_a_use, 1, (float16*)b_use, rs_b_use,
                                cs_b_use, n_sub_updated, jc_cur_loop_rem,
                                c_use_jc, rs_c, 1, (void*)&alpha, (void*)&beta,
-                               post_op_list, post_ops_attr);
+                               post_op_list, &post_ops_attr);
 
             if (mtag_b == REORDERED) {
                 dlp_gemm_adjust_B_panel_reordered_jc(&jc, jc_cur_loop);
@@ -431,7 +431,7 @@ DLP_GEMM_5LOOP_UNIFIED(float, float16, float, float, f32f16f32of32,
                         rs_a_use, cs_a_use, ps_a_use, (float16*)b_jr, rs_b_use,
                         cs_b_use, 0, 0, (float*)c_use_ic + jr, rs_c_use, 1,
                         (void*)&alpha, (void*)&beta0, post_op_list,
-                        post_ops_attr);
+                        &post_ops_attr);
                 }
             }
         }

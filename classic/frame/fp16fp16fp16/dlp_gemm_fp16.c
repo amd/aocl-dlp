@@ -195,7 +195,7 @@ DLP_GEMV(float16, float16, float16, f16f16f16of16)
                                (float16*)a_ic, rs_a_use, cs_a_use, 1,
                                (float16*)b_use, rs_b_use, cs_b_use, 0, 0, c_use,
                                rs_c, cs_c, (void*)&alpha, (void*)beta_arg,
-                               post_op_list, post_ops_attr);
+                               post_op_list, &post_ops_attr);
         }
 
         /* Release pack buffers */
@@ -313,7 +313,7 @@ DLP_GEMV(float16, float16, float16, f16f16f16of16)
                 &(lcntx->dlp_kernel_hndl), 1, nc0, k, (float16*)a_use, rs_a_use,
                 cs_a_use, 1, (float16*)b_use, rs_b_use, cs_b_use, n_sub_updated,
                 jc_cur_loop_rem, c_use, rs_c, cs_c, (void*)&alpha,
-                (void*)beta_arg, post_op_list, post_ops_attr);
+                (void*)beta_arg, post_op_list, &post_ops_attr);
 
             if (mtag_b == REORDERED) {
                 dlp_gemm_adjust_B_panel_reordered_jc(&jc, jc_cur_loop);
@@ -603,7 +603,7 @@ DLP_GEMM_5LOOP_UNIFIED(float16, float16, float16, float16, f16f16f16of16,
                                        ps_a_use, (float16*)b_jr, rs_b_use,
                                        cs_b_use, 0, 0, c_jr, rs_c_use, 1,
                                        (void*)&alpha, beta_arg, post_op_list,
-                                       post_ops_attr);
+                                       &post_ops_attr);
                 }
             }
         }

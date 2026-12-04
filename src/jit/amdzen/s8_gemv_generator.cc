@@ -129,9 +129,10 @@ jitGEMVS8N1<KType>::initializeParameters(utils::gemvN1GeneratorParams& params)
 
     // Load post_op_c_i for downscale buffer addressing (if using downscale)
     if (c_downscale != DLP_S32) {
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_i));
     }
 }
 
@@ -288,9 +289,9 @@ dlp::jit::jitGeneratorError
 jitGEMVS8N1<KType>::conversionCompensation(int mSize)
 {
     // Load bsumptr
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, b_col_sum_vec)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, b_col_sum_vec));
     vpbroadcastd(RegType(xBaseIdx), ptr[regTmp1]);
 
     int mLeft = mSize % vnniWidth;
@@ -329,13 +330,13 @@ template<utils::kernelInstrType KType>
 dlp::jit::jitGeneratorError
 jitGEMVS8N1<KType>::updateCBufferPointers()
 {
-    mov(regTmpYptr,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+    utils::loadAttrField(*this, regTmpYptr, stackPtr,
+                         offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, rs_c_downscale)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, rs_c_downscale));
 
     if (c_downscale == DLP_BF16 || c_downscale == DLP_F16) {
         lea(regTmp1, ptr[regTmp1 * 2]);
@@ -1172,9 +1173,10 @@ jitGEMVS8N1<KType>::generateKernel(utils::gemvN1GeneratorParams& params)
         // non-last chunks (or when no post-ops are configured) we
         // converge on the single s32 partial-sum store below. Mirrors
         // the hoist idiom in s8_gemm_generator.cc.
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+        utils::loadAttrField(
+            *this, regTmp1, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, is_last_k));
         test(regTmp1, regTmp1);
         je(".STOREC", T_NEAR);
 
@@ -1240,15 +1242,10 @@ jitGEMVS8N1<KType>::generateKernel(utils::gemvN1GeneratorParams& params)
 
         // Update post_op_c_i for the next m-iteration.
         if (c_downscale != DLP_S32 || kernelOpsHandlerPtr) {
-            mov(regTmp1,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
-            add(regTmp1, MR);
-            mov(ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_i)],
-                regTmp1);
+            utils::addAttrField(
+                *this, regTmp1, stackPtr,
+                offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, post_op_c_i), MR);
         }
 
         sub(regMIter, 1);
@@ -1332,9 +1329,10 @@ jitGEMVS8N1<KType>::generateKernel(utils::gemvN1GeneratorParams& params)
         // non-last chunks (or when no post-ops are configured) we
         // converge on the single s32 partial-sum store below. Mirrors
         // the hoist idiom in s8_gemm_generator.cc.
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+        utils::loadAttrField(
+            *this, regTmp1, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, is_last_k));
         test(regTmp1, regTmp1);
         je(".STOREC_MFRINGE", T_NEAR);
 
@@ -1782,14 +1780,16 @@ jitGEMVS8M1<KType>::conversionCompensation(bool isFringe)
 {
     if (!isFringe) {
         // Load b_col_sum_vec pointer
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, b_col_sum_vec)]);
+        utils::loadAttrField(
+            *this, regTmp1, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, b_col_sum_vec));
 
         // Load b_sum_offset
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, b_sum_offset)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, b_sum_offset));
 
         // Calculate address: b_col_sum_vec + b_sum_offset * sizeof(int32_t)
         // and store in regTmp1
@@ -1821,14 +1821,14 @@ jitGEMVS8M1<KType>::conversionCompensation(bool isFringe)
         ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, k4Mask_i8_avx512)]);
 
     // Load b_col_sum_vec pointer
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, b_col_sum_vec)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, b_col_sum_vec));
 
     // Load b_sum_offset
-    mov(regTmp2,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, b_sum_offset)]);
+    utils::loadAttrField(*this, regTmp2, stackPtr,
+                         offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, b_sum_offset));
 
     // Calculate address: b_col_sum_vec + b_sum_offset * sizeof(int32_t)
     // and store in regTmp1
@@ -1880,13 +1880,13 @@ template<utils::kernelInstrType KType>
 void
 jitGEMVS8M1<KType>::updateYBufferPointers()
 {
-    mov(regTmpYptr,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+    utils::loadAttrField(*this, regTmpYptr, stackPtr,
+                         offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, post_op_c_j));
 
     if (c_downscale == DLP_BF16 || c_downscale == DLP_F16) {
         lea(regTmp1, ptr[regTmp1 * 2]);
@@ -2431,9 +2431,10 @@ jitGEMVS8M1<KType>::generateKernel(utils::gemvM1GeneratorParams& params)
         // the hoist idiom in s8_gemm_generator.cc.
         Xbyak::Label label_storey;
         Xbyak::Label label_post_storey;
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+        utils::loadAttrField(
+            *this, regTmp1, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, is_last_k));
         test(regTmp1, regTmp1);
         je(label_storey, T_NEAR);
 
@@ -2484,25 +2485,16 @@ jitGEMVS8M1<KType>::generateKernel(utils::gemvM1GeneratorParams& params)
         L(label_post_storey);
 
         // Update b_sum_offset and store to memory
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, b_sum_offset)]);
-        add(regTmp2, NR);
-        mov(ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, b_sum_offset)],
-            regTmp2);
+        utils::addAttrField(*this, regTmp2, stackPtr,
+                            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                            offsetof(dlp_gemm_post_op_attr, b_sum_offset), NR);
 
         // Update post_op_c_j for the next n-iteration
         if (c_downscale != DLP_S32 || kernelOpsHandlerPtr) {
-            mov(regTmp2,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
-            add(regTmp2, NR);
-            mov(ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_j)],
-                regTmp2);
+            utils::addAttrField(
+                *this, regTmp2, stackPtr,
+                offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, post_op_c_j), NR);
         }
 
         // Update pointers
@@ -2635,9 +2627,10 @@ jitGEMVS8M1<KType>::generateKernel(utils::gemvM1GeneratorParams& params)
         // the hoist idiom in s8_gemm_generator.cc.
         Xbyak::Label label_storey;
         Xbyak::Label label_post_storey;
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+        utils::loadAttrField(
+            *this, regTmp1, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, is_last_k));
         test(regTmp1, regTmp1);
         je(label_storey, T_NEAR);
 
@@ -2689,13 +2682,9 @@ jitGEMVS8M1<KType>::generateKernel(utils::gemvM1GeneratorParams& params)
         L(label_post_storey);
 
         // Update b_sum_offset and store to memory
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, b_sum_offset)]);
-        add(regTmp2, NR);
-        mov(ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, b_sum_offset)],
-            regTmp2);
+        utils::addAttrField(*this, regTmp2, stackPtr,
+                            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                            offsetof(dlp_gemm_post_op_attr, b_sum_offset), NR);
     }
 
     L(label_n_fringe_end);

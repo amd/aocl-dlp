@@ -37,10 +37,23 @@ namespace amdzen::GEMMcodeGenerator {
 
 using namespace Xbyak;
 
-// Byte offset of a dlp_gemm_quant_op_attr field within gemmParams.
-#define GRP_ATTR_OFF(field)                                                    \
-    (offsetof(dlp::kernels::gemmParams, grpKernelOpsAttr)                      \
-     + offsetof(dlp_gemm_quant_op_attr, field))
+// quantKernelOpsAttr is a *pointer* member of gemmParams, so its fields cannot
+// be addressed as a constant offset from the params pointer; every access goes
+// through the pointer (two-step load).
+//
+// Load a dlp_gemm_quant_op_attr field into dst.
+#define GRP_ATTR_LOAD(dst, field)                                              \
+    utils::loadAttrField(                                                      \
+        *this, dst, stackPtr,                                                  \
+        offsetof(dlp::kernels::gemmParams, quantKernelOpsAttr),                \
+        offsetof(dlp_gemm_quant_op_attr, field))
+// dst <- the grp attr pointer itself, plus the offset of a field within it, for
+// sites that read several fields (or a field as a memory operand) through one
+// pointer register. dst is typically overwritten by one of the fields last.
+#define GRP_ATTR_PTR(dst)                                                      \
+    utils::loadAttrPtr(*this, dst, stackPtr,                                   \
+                       offsetof(dlp::kernels::gemmParams, quantKernelOpsAttr))
+#define GRP_ATTR_FLD(field) offsetof(dlp_gemm_quant_op_attr, field)
 
 template<utils::kernelInstrType KType>
 jitGEMMQuant<KType>::jitGEMMQuant(size_t maxSize)
@@ -180,7 +193,7 @@ jitGEMMQuant<KType>::initializeParameters(bool addIrLoop)
 
     // Track the absolute output row base for a-scale indexing. grp_post_op_i is
     // the tile's row origin (ic); the mLoop advances this by MR per iteration.
-    mov(regTmp2, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_i)]);
+    GRP_ATTR_LOAD(regTmp2, grp_post_op_i);
 
     for (int i = 0; i < utils::NUM_USABLE_MASKS; i++) {
         mask_regs[i] = Xbyak::Opmask(utils::MASK_START_IDX + i);
@@ -342,15 +355,15 @@ template<utils::kernelInstrType KType>
 dlp::jit::jitGeneratorError
 jitGEMMQuant<KType>::loadBSumValues()
 {
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, b_col_sum_vec)]);
     // Group nLeft's column sums: b_col_sum_vec + nLeft*sum_ld + b_sum_offset.
-    mov(regTmp3, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_sum_ld)]);
+    GRP_ATTR_LOAD(regTmp3, grp_post_op_sum_ld);
     imul(regTmp3, ptr[stackPtr + offsetof(dlp::kernels::gemmParams, nLeft)]);
-    add(regTmp3,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, b_sum_offset)]);
+    // regTmp1 holds the post-op attr pointer: read b_sum_offset through it,
+    // then overwrite it with b_col_sum_vec (no extra register needed).
+    utils::loadAttrPtr(*this, regTmp1, stackPtr,
+                       offsetof(dlp::kernels::gemmParams, kernelOpsAttr));
+    add(regTmp3, ptr[regTmp1 + offsetof(dlp_gemm_post_op_attr, b_sum_offset)]);
+    mov(regTmp1, ptr[regTmp1 + offsetof(dlp_gemm_post_op_attr, b_col_sum_vec)]);
 
     lea(regTmp1, ptr[regTmp1 + (regTmp3 * sizeof(int32_t))]);
 
@@ -391,14 +404,18 @@ jitGEMMQuant<KType>::applyGroupScalesFastPath()
     // B scale for group nLeft: b_scale_factor + nLeft*ldb + grp_post_op_j.
     // A K-collapsing B (PER_CHANNEL) has one scale per column, so the group
     // term drops out and only grp_post_op_j selects the column base.
-    mov(regTmp1, ptr[stackPtr + GRP_ATTR_OFF(b_scale_factor)]);
     if (bPerGroupK) {
-        mov(regTmp3, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_ldb)]);
+        GRP_ATTR_LOAD(regTmp3, grp_post_op_ldb);
         imul(regTmp3,
              ptr[stackPtr + offsetof(dlp::kernels::gemmParams, nLeft)]);
-        add(regTmp3, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_j)]);
+        // regTmp1 holds the grp attr pointer: read grp_post_op_j through it,
+        // then overwrite it with b_scale_factor.
+        GRP_ATTR_PTR(regTmp1);
+        add(regTmp3, ptr[regTmp1 + GRP_ATTR_FLD(grp_post_op_j)]);
+        mov(regTmp1, ptr[regTmp1 + GRP_ATTR_FLD(b_scale_factor)]);
     } else {
-        mov(regTmp3, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_j)]);
+        GRP_ATTR_LOAD(regTmp3, grp_post_op_j);
+        GRP_ATTR_LOAD(regTmp1, b_scale_factor);
     }
     lea(regTmp1, ptr[regTmp1 + regTmp3 * bScaleElemBytes()]);
 
@@ -408,8 +425,8 @@ jitGEMMQuant<KType>::applyGroupScalesFastPath()
     // a_scale_factor + (regTmp2 * grp_post_op_lda + nLeft). A K-collapsing A
     // (PER_TOKEN) has one scale per row, and the frame sets lda to 1 for it, so
     // the row term alone addresses the scale and the group term drops out.
-    mov(regKIter, ptr[stackPtr + GRP_ATTR_OFF(a_scale_factor)]);
-    mov(regBptr, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_lda)]);
+    GRP_ATTR_LOAD(regKIter, a_scale_factor);
+    GRP_ATTR_LOAD(regBptr, grp_post_op_lda);
     mov(regTmpAptr, regTmp2);
     imul(regTmpAptr, regBptr); // row_base * lda
     if (aPerGroupK) {
@@ -462,14 +479,14 @@ template<utils::kernelInstrType KType>
 void
 jitGEMMQuant<KType>::updateCBufferPointers()
 {
-    mov(regTmpCptr,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+    utils::loadAttrField(*this, regTmpCptr, stackPtr,
+                         offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
     // + post_op_c_j columns.
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, post_op_c_j));
 
     if (c_downscale == DLP_BF16) {
         lea(regTmp1, ptr[regTmp1 * 2]);
@@ -480,9 +497,9 @@ jitGEMMQuant<KType>::updateCBufferPointers()
     add(regTmpCptr, regTmp1);
 
     // Row stride in bytes, handed back to the caller in regTmp1.
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, rs_c_downscale)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, rs_c_downscale));
 
     if (c_downscale == DLP_BF16) {
         lea(regTmp1, ptr[regTmp1 * 2]);
@@ -520,15 +537,15 @@ jitGEMMQuant<KType>::scaleBeta()
     if (c_downscale == DLP_BF16) {
         // Read the downscaled buffer only on the first K panel; later panels
         // accumulate against the F32 scratch the frame hands us instead.
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+        utils::loadAttrField(*this, regTmp1, stackPtr,
+                             offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                             offsetof(dlp_gemm_post_op_attr, buf_downscale));
         test(regTmp1, regTmp1);
         je(".QBETAOP", T_NEAR);
 
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_first_k)]);
+        utils::loadAttrField(*this, regTmp1, stackPtr,
+                             offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                             offsetof(dlp_gemm_post_op_attr, is_first_k));
         test(regTmp1, regTmp1);
         je(".QBETAOP", T_NEAR);
 
@@ -595,9 +612,9 @@ jitGEMMQuant<KType>::generatePostOps(utils::generatorParams& params)
 
     Xbyak::Label skipPostOps;
 
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, is_last_k));
     test(regTmp1, regTmp1);
     je(skipPostOps, T_NEAR);
 
@@ -645,15 +662,15 @@ jitGEMMQuant<KType>::storeResult()
     if (c_downscale == DLP_BF16) {
         // Write the downscaled buffer only on the final K panel; earlier panels
         // leave their partial sums in the F32 scratch.
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+        utils::loadAttrField(*this, regTmp1, stackPtr,
+                             offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                             offsetof(dlp_gemm_post_op_attr, buf_downscale));
         test(regTmp1, regTmp1);
         je(".QSTOREOP", T_NEAR);
 
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+        utils::loadAttrField(*this, regTmp1, stackPtr,
+                             offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                             offsetof(dlp_gemm_post_op_attr, is_last_k));
         test(regTmp1, regTmp1);
         je(".QSTOREOP", T_NEAR);
 
@@ -838,7 +855,7 @@ jitGEMMQuant<KType>::dequantAccumToStackGroup()
     // per-row stride is lda either way -- the frame sets it to 1 for PER_TOKEN
     // -- so load lda into regTmp3 and walk a copy of regAsclPtr (regTmp1) down
     // MR rows.
-    mov(regTmp3, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_lda)]);
+    GRP_ATTR_LOAD(regTmp3, grp_post_op_lda);
     mov(regTmp1, regAsclPtr);
 
     for (iter_t i = 0; i < MR; ++i) {
@@ -1038,26 +1055,32 @@ jitGEMMQuant<KType>::generateIrLoop(utils::quantGeneratorParams& qParams)
     mov(regMiter, ptr[stackPtr + offsetof(dlp::kernels::gemmParams, nIter)]);
 
     // regBsumPtr = b_col_sum_vec + (nLeft*sum_ld + b_sum_offset) * int32
-    mov(regBsumPtr,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, b_col_sum_vec)]);
-    mov(regTmp3, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_sum_ld)]);
+    GRP_ATTR_LOAD(regTmp3, grp_post_op_sum_ld);
     imul(regTmp3, regKIter);
+    // regBsumPtr holds the post-op attr pointer: read b_sum_offset through it,
+    // then overwrite it with b_col_sum_vec.
+    utils::loadAttrPtr(*this, regBsumPtr, stackPtr,
+                       offsetof(dlp::kernels::gemmParams, kernelOpsAttr));
     add(regTmp3,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, b_sum_offset)]);
+        ptr[regBsumPtr + offsetof(dlp_gemm_post_op_attr, b_sum_offset)]);
+    mov(regBsumPtr,
+        ptr[regBsumPtr + offsetof(dlp_gemm_post_op_attr, b_col_sum_vec)]);
     lea(regBsumPtr, ptr[regBsumPtr + regTmp3 * sizeof(int32_t)]);
 
     // regBsclPtr = b_scale_factor + (nLeft*ldb + grp_post_op_j) * scale elem.
     // The group term is omitted for a K-collapsing B, which holds a single
     // scale per column for every group.
-    mov(regBsclPtr, ptr[stackPtr + GRP_ATTR_OFF(b_scale_factor)]);
     if (bPerGroupK) {
-        mov(regTmp3, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_ldb)]);
+        GRP_ATTR_LOAD(regTmp3, grp_post_op_ldb);
         imul(regTmp3, regKIter);
-        add(regTmp3, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_j)]);
+        // regBsclPtr holds the grp attr pointer: read grp_post_op_j through it,
+        // then overwrite it with b_scale_factor.
+        GRP_ATTR_PTR(regBsclPtr);
+        add(regTmp3, ptr[regBsclPtr + GRP_ATTR_FLD(grp_post_op_j)]);
+        mov(regBsclPtr, ptr[regBsclPtr + GRP_ATTR_FLD(b_scale_factor)]);
     } else {
-        mov(regTmp3, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_j)]);
+        GRP_ATTR_LOAD(regTmp3, grp_post_op_j);
+        GRP_ATTR_LOAD(regBsclPtr, b_scale_factor);
     }
     lea(regBsclPtr, ptr[regBsclPtr + regTmp3 * bScaleElemBytes()]);
 
@@ -1065,8 +1088,8 @@ jitGEMMQuant<KType>::generateIrLoop(utils::quantGeneratorParams& qParams)
     // row_base (regTmp2) and lda are invariant across the group loop, so
     // row_base*lda is hoisted here instead of being recomputed via imul every
     // group.
-    mov(regAsclPtr, ptr[stackPtr + GRP_ATTR_OFF(a_scale_factor)]);
-    mov(regTmp3, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_lda)]);
+    GRP_ATTR_LOAD(regAsclPtr, a_scale_factor);
+    GRP_ATTR_LOAD(regTmp3, grp_post_op_lda);
     mov(regTmp1, regTmp2);
     imul(regTmp1, regTmp3);
     if (aPerGroupK) {
@@ -1135,10 +1158,10 @@ jitGEMMQuant<KType>::generateIrLoop(utils::quantGeneratorParams& qParams)
     // per K-group regardless of how coarse the scale granularity is. A scale
     // pointer only advances if its array is actually tiled along K; a
     // K-collapsing operand reuses the same scale for every group.
-    mov(regKIter, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_sum_ld)]);
+    GRP_ATTR_LOAD(regKIter, grp_post_op_sum_ld);
     lea(regBsumPtr, ptr[regBsumPtr + regKIter * sizeof(int32_t)]);
     if (bPerGroupK) {
-        mov(regKIter, ptr[stackPtr + GRP_ATTR_OFF(grp_post_op_ldb)]);
+        GRP_ATTR_LOAD(regKIter, grp_post_op_ldb);
         lea(regBsclPtr, ptr[regBsclPtr + regKIter * bScaleElemBytes()]);
     }
     if (aPerGroupK) {
@@ -1194,9 +1217,10 @@ jitGEMMQuant<KType>::generateIrLoop(utils::quantGeneratorParams& qParams)
         // tile's row origin back out of the params block, so the register copy
         // is not enough on its own.
         if (!params.kernelOps.empty()) {
-            mov(ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_i)],
-                regTmp2);
+            utils::storeAttrField(
+                *this, regTmp1, stackPtr,
+                offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, post_op_c_i), regTmp2);
         }
 
         sub(regMiter, 1);

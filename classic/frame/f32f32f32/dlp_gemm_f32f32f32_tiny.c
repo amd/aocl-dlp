@@ -200,7 +200,7 @@ DLP_GEMV_TINY(float, float, float, f32f32f32of32)
         dlp_execute_kernel(&(lcntx->dlp_kernel_hndl), m, 1, k, (float*)a_use,
                            rs_a_use, cs_a_use, 1, (float*)b_use, rs_b_use,
                            cs_b_use, 0, 0, c, rs_c, cs_c, (void*)&alpha,
-                           (void*)&beta, post_op_list, post_ops_attr);
+                           (void*)&beta, post_op_list, &post_ops_attr);
 
         if (pack_a_buffer_f32f32f32of32 != NULL) {
             dlp_free_page_aligned(pack_a_buffer_f32f32f32of32);
@@ -262,7 +262,7 @@ DLP_GEMV_TINY(float, float, float, f32f32f32of32)
                            rs_a_use, cs_a_use, 1, (float*)b_use, rs_b_use,
                            cs_b_use, n_sub_updated, jc_loop_rem, c, rs_c, cs_c,
                            (void*)&alpha, (void*)&beta, post_op_list,
-                           post_ops_attr);
+                           &post_ops_attr);
 
         if (pack_b_buffer_f32f32f32of32 != NULL) {
             dlp_free_page_aligned(pack_b_buffer_f32f32f32of32);
@@ -345,7 +345,7 @@ DLP_GEMM_TINY(float, float, float, f32f32f32of32)
         dlp_execute_kernel(&(lcntx->dlp_kernel_hndl), m, n, k, (float*)a, rs_a,
                            cs_a, MR * rs_a, (float*)b, rs_b, cs_b, 0, 0, c,
                            rs_c, cs_c, (void*)&alpha, (void*)&beta,
-                           post_op_list, post_ops_attr);
+                           post_op_list, &post_ops_attr);
         return;
     }
 
@@ -399,7 +399,7 @@ DLP_GEMM_TINY(float, float, float, f32f32f32of32)
     dlp_execute_kernel(&(lcntx->dlp_kernel_hndl), m, n, k, (float*)a_use,
                        rs_a_use, cs_a_use, ps_a_use, (float*)b_use, rs_b_use,
                        cs_b_use, ps_b_use, 0, c, rs_c, cs_c_use, (void*)&alpha,
-                       (void*)&beta, post_op_list, post_ops_attr);
+                       (void*)&beta, post_op_list, &post_ops_attr);
 
     if (pack_b_buffer_f32f32f32of32 != NULL) {
         dlp_free_page_aligned(pack_b_buffer_f32f32f32of32);

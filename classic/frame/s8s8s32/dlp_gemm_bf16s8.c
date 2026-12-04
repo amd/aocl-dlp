@@ -188,7 +188,7 @@ DLP_GEMV3(bfloat16, int8_t, int32_t, bf16s8s32os32)
                                (int8_t*)a_use, rs_a_use, cs_a_use, 1,
                                (int8_t*)(b_use), rs_b_use, cs_b_use, 0, 0,
                                c_use, rs_c, 1, (void*)&alpha, (void*)&beta,
-                               post_op_list, post_ops_attr);
+                               post_op_list, &post_ops_attr);
         }
 
         // Release quantized A buffer (per-thread allocation).
@@ -295,7 +295,7 @@ DLP_GEMV3(bfloat16, int8_t, int32_t, bf16s8s32os32)
                 &(lcntx->dlp_kernel_hndl), 1, nc0, k, (int8_t*)a_use, rs_a_use,
                 cs_a_use, 1, (int8_t*)b_use, rs_b_use, cs_b_use, n_sub_updated,
                 jc_cur_loop_rem, c_use, rs_c, cs_c, (void*)&alpha, (void*)&beta,
-                post_op_list, post_ops_attr);
+                post_op_list, &post_ops_attr);
 
             if (mtag_b == REORDERED) {
                 dlp_gemm_adjust_B_panel_reordered_jc(&jc, jc_cur_loop);
@@ -713,7 +713,7 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, int8_t, int32_t, int32_t, bf16s8s32os32, const)
                         (int8_t*)(b_use + (jr * kc0_updated)), rs_b_use,
                         cs_b_use, 0, 0, dlp_offset_or_null_s32(c_use_ic, jr),
                         rs_c_use, 1, (void*)&alpha, (void*)&beta0, post_op_list,
-                        post_ops_attr);
+                        &post_ops_attr);
 
                     post_ops_attr.b_sum_offset += NR;
                 }

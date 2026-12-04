@@ -77,9 +77,9 @@ jitF32FP16_GEMM<KType>::initializeParameters(bool mLoop)
             ptr[stackPtr + offsetof(dlp::kernels::gemmParams, mIter)]);
     }
 
-    mov(regTmp2,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+    utils::loadAttrField(*this, regTmp2, stackPtr,
+                         offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, post_op_c_i));
 
     mov(regCPtr, ptr[stackPtr + offsetof(dlp::kernels::gemmParams, c)]);
     mov(regRsA, ptr[stackPtr + offsetof(dlp::kernels::gemmParams, rsA)]);
@@ -300,9 +300,9 @@ jitF32FP16_GEMM<KType>::generatePostOps(utils::generatorParams& params)
         RETURN_IF_ERROR(scaleAlpha());
     }
 
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, is_last_k));
     test(regTmp1, regTmp1);
     je(".F32FP16_STORE_NO_POSTOPS", T_NEAR);
 
@@ -412,9 +412,10 @@ jitF32FP16_GEMM<KType>::generateMLoop(utils::generatorParams& params)
     mov(regAPtr, regTmpAptr);
 
     lea(regTmp2, ptr[regTmp2 + MR]);
-    mov(ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, post_op_c_i)],
-        regTmp2);
+    utils::storeAttrField(*this, regTmp1, stackPtr,
+                          offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                          offsetof(dlp_gemm_post_op_attr, post_op_c_i),
+                          regTmp2);
 
     dec(regMiter);
     jne(".F32FP16_MLOOP_START", T_NEAR);

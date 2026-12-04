@@ -419,7 +419,7 @@ runGeneratedN1EmptyCompactFringe(int originalSize)
     attr.ld_d        = stride;
     dlp::kernels::gemvN1Params runtime(a.data(), x.data(), y.data(),
                                        originalSize, 0, 1, 1, 1, 1, 1, 1,
-                                       &alpha, &beta, nullptr, attr);
+                                       &alpha, &beta, nullptr, &attr);
     runtime.m_left       = originalSize;
     runtime.mmask_avx512 = originalSize == 1 ? 0x1 : 0x1FFFF;
 
@@ -477,7 +477,7 @@ runGeneratedM1EmptyCompactFringe(int originalSize)
     attr.ld_d        = output.size();
     dlp::kernels::gemvM1Params runtime(
         x.data(), b.data(), y.data(), originalSize, 0, 1, 1, originalSize, 1, 1,
-        1, 0, 0, &alpha, &beta, nullptr, attr);
+        1, 0, 0, &alpha, &beta, nullptr, &attr);
     runtime.n_iter = 1;
     runtime.nmask_avx512 =
         originalSize % 16 == 0 ? 0xFFFF : (1u << (originalSize % 16)) - 1u;

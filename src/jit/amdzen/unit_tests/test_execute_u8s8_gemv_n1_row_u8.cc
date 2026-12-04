@@ -82,7 +82,7 @@ TEST(U8S8GemvN1Execution, RowStoredU8WithF32PostOps)
 
     dlp::kernels::gemvN1Params runtime(a.data(), x.data(), yScratch.data(), 2,
                                        2, 2, 1, 1, 1, 1, 1, &alpha, &beta,
-                                       &postOp, attr);
+                                       &postOp, &attr);
 
     runtime.m_iter          = 0;
     runtime.m_left          = 2;
@@ -144,7 +144,7 @@ TEST(U8S8GemvN1Execution, ColumnStoredF16MultipleMBlocksUseRowStride)
 
     dlp::kernels::gemvN1Params runtime(a.data(), x.data(), yScratch.data(),
                                        rows, 0, 1, 1, 1, 1, 1, 1, &alpha, &beta,
-                                       nullptr, attr);
+                                       nullptr, &attr);
     runtime.m_iter       = 2;
     runtime.m_left       = 1;
     runtime.mmask_avx512 = 0x1;

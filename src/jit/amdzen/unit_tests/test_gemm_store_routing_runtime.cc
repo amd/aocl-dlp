@@ -98,7 +98,7 @@ makeRuntime(void* c, void* downscale, int outputType, void* alpha, void* beta)
     static std::array<uint8_t, 64> a{};
     static std::array<int8_t, 64>  b{};
 
-    dlp_gemm_post_op_attr attr{};
+    static dlp_gemm_post_op_attr attr{};
     attr.buf_downscale  = downscale;
     attr.rs_c_downscale = kLanes;
     attr.cs_c_downscale = 1;
@@ -106,7 +106,7 @@ makeRuntime(void* c, void* downscale, int outputType, void* alpha, void* beta)
 
     dlp::kernels::gemmParams runtime(a.data(), b.data(), c, 1, kLanes, 0, 4, 4,
                                      4, 64, 1, kLanes, kLanes, 1, alpha, beta,
-                                     nullptr, attr);
+                                     nullptr, &attr);
     runtime.maskS32    = 0xFFFF;
     runtime.maskF32[0] = 0xFFFF;
     return runtime;
@@ -216,8 +216,8 @@ TEST(GemmStoreRoutingRuntime, U8S8FirstIntermediateAndLastK)
         auto    runtime =
             makeRuntime(c.data(), downscale.data(), outputType, &alpha, &beta);
 
-        runtime.kernelOpsAttr.is_first_k = 1;
-        runtime.kernelOpsAttr.is_last_k  = 0;
+        runtime.kernelOpsAttr->is_first_k = 1;
+        runtime.kernelOpsAttr->is_last_k  = 0;
         kernel(&runtime);
         if (outputType == DLP_S32) {
             expectTyped(c.data(), DLP_S32, 9);
@@ -228,7 +228,7 @@ TEST(GemmStoreRoutingRuntime, U8S8FirstIntermediateAndLastK)
         }
 
         fillTyped(downscale.data(), outputType, 4);
-        runtime.kernelOpsAttr.is_first_k = 0;
+        runtime.kernelOpsAttr->is_first_k = 0;
         kernel(&runtime);
         if (outputType == DLP_S32) {
             expectTyped(c.data(), DLP_S32, 9);
@@ -238,7 +238,7 @@ TEST(GemmStoreRoutingRuntime, U8S8FirstIntermediateAndLastK)
             expectTyped(downscale.data(), outputType, 4);
         }
 
-        runtime.kernelOpsAttr.is_last_k = 1;
+        runtime.kernelOpsAttr->is_last_k = 1;
         kernel(&runtime);
         if (outputType == DLP_S32) {
             expectTyped(c.data(), DLP_S32, 9);
@@ -281,8 +281,8 @@ TEST(GemmStoreRoutingRuntime, BF16NonNullDownscaleRouting)
     fillTyped(downscale.data(), DLP_BF16, 2);
     auto runtime =
         makeRuntime(c.data(), downscale.data(), DLP_BF16, &alpha, &beta);
-    runtime.kernelOpsAttr.is_first_k = 1;
-    runtime.kernelOpsAttr.is_last_k  = 0;
+    runtime.kernelOpsAttr->is_first_k = 1;
+    runtime.kernelOpsAttr->is_last_k  = 0;
     kernel(&runtime);
     expectTyped(c.data(), DLP_F32, 2);
     expectTyped(downscale.data(), DLP_BF16, 2);
@@ -291,8 +291,8 @@ TEST(GemmStoreRoutingRuntime, BF16NonNullDownscaleRouting)
     std::fill_n(c.as<float>(), kLanes, 9.0f);
     fillTyped(downscale.data(), DLP_BF16, 4);
     runtime = makeRuntime(c.data(), downscale.data(), DLP_BF16, &alpha, &beta);
-    runtime.kernelOpsAttr.is_first_k = 1;
-    runtime.kernelOpsAttr.is_last_k  = 1;
+    runtime.kernelOpsAttr->is_first_k = 1;
+    runtime.kernelOpsAttr->is_last_k  = 1;
     kernel(&runtime);
     expectTyped(c.data(), DLP_F32, 9);
     expectTyped(downscale.data(), DLP_BF16, 0);
@@ -324,16 +324,16 @@ TEST(GemmStoreRoutingRuntime, BF16NullDownscaleFallback)
 
     std::fill_n(c.as<float>(), kLanes, 9.0f);
     auto runtime = makeRuntime(c.data(), nullptr, DLP_BF16, &alpha, &beta);
-    runtime.kernelOpsAttr.is_first_k = 1;
-    runtime.kernelOpsAttr.is_last_k  = 1;
+    runtime.kernelOpsAttr->is_first_k = 1;
+    runtime.kernelOpsAttr->is_last_k  = 1;
     kernel(&runtime);
     expectTyped(c.data(), DLP_F32, 0);
 
     beta = 1.0f;
     std::fill_n(c.as<float>(), kLanes, 9.0f);
     runtime = makeRuntime(c.data(), nullptr, DLP_BF16, &alpha, &beta);
-    runtime.kernelOpsAttr.is_first_k = 1;
-    runtime.kernelOpsAttr.is_last_k  = 0;
+    runtime.kernelOpsAttr->is_first_k = 1;
+    runtime.kernelOpsAttr->is_last_k  = 0;
     kernel(&runtime);
     expectTyped(c.data(), DLP_F32, 9);
     c.expectGuardsIntact();

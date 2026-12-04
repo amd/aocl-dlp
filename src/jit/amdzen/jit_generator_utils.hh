@@ -87,6 +87,111 @@ offsetOrNull(T* base, std::ptrdiff_t offset)
     return (base == nullptr) ? nullptr : (base + offset);
 }
 
+// kernelOpsAttr / quantKernelOpsAttr are *pointer* members of the kernel param
+// structs (gemmParams, gemvN1Params, gemvM1Params), so a field of the
+// pointed-to attr struct cannot be addressed as
+//   ptr[paramsPtr + offsetof(Params, kernelOpsAttr) + offsetof(Attr, field)]
+// (that reads the pointer / adjacent members, not the field). Reading it is a
+// two-step load instead: first the attr pointer, then the field through it.
+//
+// dst doubles as the base of the second load, so no extra scratch register is
+// needed. attrPtrOffset is offsetof(Params, kernelOpsAttr|quantKernelOpsAttr);
+// fieldOffset is offsetof(dlp_gemm_[grp_]post_op_attr, field).
+inline void
+loadAttrField(Xbyak::CodeGenerator& cg,
+              const Xbyak::Reg64&   dst,
+              const Xbyak::Reg64&   paramsPtr,
+              size_t                attrPtrOffset,
+              size_t                fieldOffset)
+{
+    cg.mov(dst, cg.ptr[paramsPtr + attrPtrOffset]);
+    cg.mov(dst, cg.ptr[dst + fieldOffset]);
+}
+
+// dst <- params->attr (the attr *pointer itself*, not a field).
+//
+// For sites that need several fields of the same attr, or a field as a memory
+// operand (e.g. add/imul reg, ptr[dst + fieldOffset]). dst can be reused as the
+// base and finally overwritten by one of the fields (mov dst, ptr[dst + off]),
+// so this needs no register beyond the destination.
+inline void
+loadAttrPtr(Xbyak::CodeGenerator& cg,
+            const Xbyak::Reg64&   dst,
+            const Xbyak::Reg64&   paramsPtr,
+            size_t                attrPtrOffset)
+{
+    cg.mov(dst, cg.ptr[paramsPtr + attrPtrOffset]);
+}
+
+// Store counterpart of loadAttrField: params->attr->field = src.
+//
+// Unlike a load, a store cannot reuse a destination register as the base, so
+// the attr pointer needs a register of its own. scratch must be a register
+// that is dead at the call site and must differ from src; it is clobbered
+// (it is left holding the attr pointer).
+inline void
+storeAttrField(Xbyak::CodeGenerator& cg,
+               const Xbyak::Reg64&   scratch,
+               const Xbyak::Reg64&   paramsPtr,
+               size_t                attrPtrOffset,
+               size_t                fieldOffset,
+               const Xbyak::Reg64&   src)
+{
+    assert(scratch.getIdx() != src.getIdx());
+    assert(scratch.getIdx() != paramsPtr.getIdx());
+    cg.mov(scratch, cg.ptr[paramsPtr + attrPtrOffset]);
+    cg.mov(cg.ptr[scratch + fieldOffset], src);
+}
+
+// params->attr->field = pop(): restore a value saved with push().
+//
+// x86-64 can pop straight into memory, so no register is needed for the value;
+// scratch only holds the attr pointer (clobbered) and must not be rsp. The
+// pointer is loaded *before* the pop, so the saved value is still the stack
+// top when pop executes.
+inline void
+popAttrField(Xbyak::CodeGenerator& cg,
+             const Xbyak::Reg64&   scratch,
+             const Xbyak::Reg64&   paramsPtr,
+             size_t                attrPtrOffset,
+             size_t                fieldOffset)
+{
+    assert(scratch.getIdx() != Xbyak::Operand::RSP);
+    assert(scratch.getIdx() != paramsPtr.getIdx());
+    cg.mov(scratch, cg.ptr[paramsPtr + attrPtrOffset]);
+    cg.pop(cg.qword[scratch + fieldOffset]);
+}
+
+// Read-modify-write counterpart: params->attr->field += value.
+//
+// Emits a memory-destination add through the attr pointer, so it needs only
+// the one scratch register (to hold the pointer) and, unlike a load/add/store
+// sequence, never has to hold the field value in a register. This is what
+// makes it usable in the register-starved kernels (all 12 StackFrame temps
+// allocated, e.g. the bf16 GEMM, which has a single regTmp1).
+//
+// scratch must be dead at the call site; it is clobbered (it is left holding
+// the attr pointer, NOT the updated field). value is either an immediate or a
+// Reg64 that differs from scratch. All attr fields updated this way
+// (post_op_c_i, post_op_c_j, b_sum_offset, grp_post_op_*) are 64-bit.
+// Like the add it replaces, this modifies the flags.
+template<typename Value>
+inline void
+addAttrField(Xbyak::CodeGenerator& cg,
+             const Xbyak::Reg64&   scratch,
+             const Xbyak::Reg64&   paramsPtr,
+             size_t                attrPtrOffset,
+             size_t                fieldOffset,
+             const Value&          value)
+{
+    assert(scratch.getIdx() != paramsPtr.getIdx());
+    if constexpr (std::is_base_of_v<Xbyak::Operand, Value>) {
+        assert(value.getIdx() != scratch.getIdx());
+    }
+    cg.mov(scratch, cg.ptr[paramsPtr + attrPtrOffset]);
+    cg.add(cg.qword[scratch + fieldOffset], value);
+}
+
 enum class kernelInstrType : uint16_t
 {
     none = 0,

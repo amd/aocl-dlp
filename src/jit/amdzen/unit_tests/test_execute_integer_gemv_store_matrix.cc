@@ -237,7 +237,7 @@ executeM1(const ExecutionCase& config)
     void* y = config.destination == DLP_S32 ? output.data() : scratch.data();
     dlp::kernels::gemvM1Params runtime(
         x.data(), b.data(), y, activeElements, 0, 1, 1, 64, 1, 1, 1, 0, 0,
-        &alpha, &beta, config.withPostOp ? &postOp : nullptr, attr);
+        &alpha, &beta, config.withPostOp ? &postOp : nullptr, &attr);
     runtime.n_iter       = config.fringe ? 0 : 1;
     runtime.n_left       = config.fringe ? fringeElements : 0;
     runtime.n_left_lt16  = runtime.n_left;
@@ -300,7 +300,7 @@ executeN1(const ExecutionCase& config)
     void* y = config.destination == DLP_S32 ? output.data() : scratch.data();
     dlp::kernels::gemvN1Params runtime(
         a.data(), x.data(), y, activeElements, 0, 64, 1, 1, 1, outputStride, 1,
-        &alpha, &beta, config.withPostOp ? &postOp : nullptr, attr);
+        &alpha, &beta, config.withPostOp ? &postOp : nullptr, &attr);
     runtime.m_iter          = config.fringe ? 0 : 1;
     runtime.m_left          = config.fringe ? fringeElements : 0;
     runtime.mmask_avx512    = config.fringe ? 0x7F : 0xFFFF;

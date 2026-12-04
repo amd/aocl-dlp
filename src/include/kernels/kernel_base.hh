@@ -105,33 +105,33 @@ struct gemmParams : public kernelParams
     // Quantization scaling fields
     void* quantScale; // Per-tensor or per-channel scale factor
 
-    dlp_gemm_post_op*      kernelOpsList;
-    dlp_gemm_post_op_attr  kernelOpsAttr;
-    dlp_gemm_quant_op_attr grpKernelOpsAttr;
+    dlp_gemm_post_op*       kernelOpsList;
+    dlp_gemm_post_op_attr*  kernelOpsAttr;
+    dlp_gemm_quant_op_attr* quantKernelOpsAttr;
     // WOQ / in-kernel nibble widen: scale+ZP tile state. Plain GEMM leaves
     // this zeroed; future in-kernel JIT reads it like classic packsclb.
-    dlp_gemm_pre_op_attr preKernelOpsAttr;
+    dlp_gemm_pre_op_attr* preKernelOpsAttr;
 
-    gemmParams(void*                  A,
-               void*                  B,
-               void*                  C_acc,
-               md_t                   _m,
-               md_t                   _n,
-               md_t                   _k,
-               md_t                   rs_a,
-               md_t                   cs_a,
-               md_t                   ps_a,
-               md_t                   rs_b,
-               md_t                   cs_b,
-               md_t                   ps_b,
-               md_t                   rs_c,
-               md_t                   cs_c,
-               void*                  alpha_acc,
-               void*                  beta_acc,
-               dlp_gemm_post_op*      kernelOpsList,
-               dlp_gemm_post_op_attr  kernelOpsAttr,
-               dlp_gemm_quant_op_attr grpKernelOpsAttr = {},
-               dlp_gemm_pre_op_attr   preKernelOpsAttr = {})
+    gemmParams(void*                   A,
+               void*                   B,
+               void*                   C_acc,
+               md_t                    _m,
+               md_t                    _n,
+               md_t                    _k,
+               md_t                    rs_a,
+               md_t                    cs_a,
+               md_t                    ps_a,
+               md_t                    rs_b,
+               md_t                    cs_b,
+               md_t                    ps_b,
+               md_t                    rs_c,
+               md_t                    cs_c,
+               void*                   alpha_acc,
+               void*                   beta_acc,
+               dlp_gemm_post_op*       kernelOpsList,
+               dlp_gemm_post_op_attr*  kernelOpsAttr,
+               dlp_gemm_quant_op_attr* quantKernelOpsAttr = nullptr,
+               dlp_gemm_pre_op_attr*   preKernelOpsAttr   = nullptr)
         : a(A)
         , b(B)
         , c(C_acc)
@@ -167,7 +167,7 @@ struct gemmParams : public kernelParams
         , quantScale(nullptr)
         , kernelOpsList(kernelOpsList)
         , kernelOpsAttr(kernelOpsAttr)
-        , grpKernelOpsAttr(grpKernelOpsAttr)
+        , quantKernelOpsAttr(quantKernelOpsAttr)
         , preKernelOpsAttr(preKernelOpsAttr)
     {
     }
@@ -205,7 +205,7 @@ struct gemmParams : public kernelParams
         , quantScale(other.quantScale)
         , kernelOpsList(other.kernelOpsList)
         , kernelOpsAttr(other.kernelOpsAttr)
-        , grpKernelOpsAttr(other.grpKernelOpsAttr)
+        , quantKernelOpsAttr(other.quantKernelOpsAttr)
         , preKernelOpsAttr(other.preKernelOpsAttr)
     {
         std::copy(std::begin(other.maskF32), std::end(other.maskF32),
@@ -251,7 +251,7 @@ struct gemmParams : public kernelParams
         , quantScale(other.quantScale)
         , kernelOpsList(other.kernelOpsList)
         , kernelOpsAttr(other.kernelOpsAttr)
-        , grpKernelOpsAttr(other.grpKernelOpsAttr)
+        , quantKernelOpsAttr(other.quantKernelOpsAttr)
         , preKernelOpsAttr(other.preKernelOpsAttr)
     {
         std::copy(std::begin(other.maskF32), std::end(other.maskF32),
@@ -295,14 +295,14 @@ struct gemmParams : public kernelParams
                   std::begin(maskF32_8));
         std::copy(std::begin(other.maskArray), std::end(other.maskArray),
                   std::begin(maskArray));
-        maskS32          = other.maskS32;
-        kLeftmask        = other.kLeftmask;
-        maskFP16         = other.maskFP16;
-        quantScale       = other.quantScale;
-        kernelOpsList    = other.kernelOpsList;
-        kernelOpsAttr    = other.kernelOpsAttr;
-        grpKernelOpsAttr = other.grpKernelOpsAttr;
-        preKernelOpsAttr = other.preKernelOpsAttr;
+        maskS32            = other.maskS32;
+        kLeftmask          = other.kLeftmask;
+        maskFP16           = other.maskFP16;
+        quantScale         = other.quantScale;
+        kernelOpsList      = other.kernelOpsList;
+        kernelOpsAttr      = other.kernelOpsAttr;
+        quantKernelOpsAttr = other.quantKernelOpsAttr;
+        preKernelOpsAttr   = other.preKernelOpsAttr;
         return *this;
     }
 
@@ -314,25 +314,27 @@ struct gemmParams : public kernelParams
 
     ~gemmParams()
     {
-        a             = nullptr;
-        b             = nullptr;
-        c             = nullptr;
-        alpha         = nullptr;
-        beta          = nullptr;
-        mIter         = 0;
-        mLeft         = 0;
-        nIter         = 0;
-        nLeft         = 0;
-        kIterBP       = 0;
-        kIterAP       = 0;
-        kIterAPLast   = 0;
-        kLeft         = 0;
-        kLeftIter     = 0;
-        kLeftRem      = 0;
-        maskS32       = 0;
-        kLeftmask     = 0;
-        quantScale    = nullptr;
-        kernelOpsList = nullptr;
+        a                  = nullptr;
+        b                  = nullptr;
+        c                  = nullptr;
+        alpha              = nullptr;
+        beta               = nullptr;
+        mIter              = 0;
+        mLeft              = 0;
+        nIter              = 0;
+        nLeft              = 0;
+        kIterBP            = 0;
+        kIterAP            = 0;
+        kIterAPLast        = 0;
+        kLeft              = 0;
+        kLeftIter          = 0;
+        kLeftRem           = 0;
+        maskS32            = 0;
+        kLeftmask          = 0;
+        quantScale         = nullptr;
+        kernelOpsList      = nullptr;
+        kernelOpsAttr      = nullptr;
+        quantKernelOpsAttr = nullptr;
     }
 };
 
@@ -542,34 +544,34 @@ struct gemvN1Params : public kernelParams
     uint32_t               kmask_fp16_avx512;
     uint64_t               kmask_i8_avx512;
     dlp_gemm_post_op*      kernelOpsList; // List of post-ops
-    dlp_gemm_post_op_attr  kernelOpsAttr; // Attributes for post-ops
+    dlp_gemm_post_op_attr* kernelOpsAttr; // Attributes for post-ops
 
     // Group-quantization state, consumed only by the quant GEMV kernels.
     // non-quant callers leave all three zeroed.
-    md_t                   num_groups;  // K-groups covered by this call
-    md_t                   group_start; // index of the first K-group
-    dlp_gemm_quant_op_attr grpKernelOpsAttr;
+    md_t                    num_groups;  // K-groups covered by this call
+    md_t                    group_start; // index of the first K-group
+    dlp_gemm_quant_op_attr* quantKernelOpsAttr;
     // WOQ / in-kernel nibble widen pre-op state (see gemmParams).
-    dlp_gemm_pre_op_attr preKernelOpsAttr;
+    dlp_gemm_pre_op_attr* preKernelOpsAttr;
 
     // Constructor
-    gemvN1Params(void*                  A,
-                 void*                  X,
-                 void*                  Y,
-                 md_t                   M,
-                 md_t                   K,
-                 md_t                   rs_a,
-                 md_t                   cs_a,
-                 md_t                   rs_b,
-                 md_t                   cs_b,
-                 md_t                   rs_c,
-                 md_t                   cs_c,
-                 void*                  alpha_acc,
-                 void*                  beta_acc,
-                 dlp_gemm_post_op*      kernelOps        = nullptr,
-                 dlp_gemm_post_op_attr  kernelOpsAttr    = {},
-                 dlp_gemm_quant_op_attr grpKernelOpsAttr = {},
-                 dlp_gemm_pre_op_attr   preKernelOpsAttr = {})
+    gemvN1Params(void*                   A,
+                 void*                   X,
+                 void*                   Y,
+                 md_t                    M,
+                 md_t                    K,
+                 md_t                    rs_a,
+                 md_t                    cs_a,
+                 md_t                    rs_b,
+                 md_t                    cs_b,
+                 md_t                    rs_c,
+                 md_t                    cs_c,
+                 void*                   alpha_acc,
+                 void*                   beta_acc,
+                 dlp_gemm_post_op*       kernelOps,
+                 dlp_gemm_post_op_attr*  kernelOpsAttr,
+                 dlp_gemm_quant_op_attr* quantKernelOpsAttr = nullptr,
+                 dlp_gemm_pre_op_attr*   preKernelOpsAttr   = nullptr)
         : a(A)
         , x(X)
         , y(Y)
@@ -600,7 +602,7 @@ struct gemvN1Params : public kernelParams
         , kernelOpsAttr(kernelOpsAttr)
         , num_groups(0)
         , group_start(0)
-        , grpKernelOpsAttr(grpKernelOpsAttr)
+        , quantKernelOpsAttr(quantKernelOpsAttr)
         , preKernelOpsAttr(preKernelOpsAttr)
     {
     }
@@ -637,7 +639,7 @@ struct gemvN1Params : public kernelParams
         , kernelOpsAttr(other.kernelOpsAttr)
         , num_groups(other.num_groups)
         , group_start(other.group_start)
-        , grpKernelOpsAttr(other.grpKernelOpsAttr)
+        , quantKernelOpsAttr(other.quantKernelOpsAttr)
         , preKernelOpsAttr(other.preKernelOpsAttr)
     {
     }
@@ -674,7 +676,7 @@ struct gemvN1Params : public kernelParams
         , kernelOpsAttr(other.kernelOpsAttr)
         , num_groups(other.num_groups)
         , group_start(other.group_start)
-        , grpKernelOpsAttr(other.grpKernelOpsAttr)
+        , quantKernelOpsAttr(other.quantKernelOpsAttr)
         , preKernelOpsAttr(other.preKernelOpsAttr)
     {
     }
@@ -682,38 +684,38 @@ struct gemvN1Params : public kernelParams
     // Copy assignment operator
     gemvN1Params& operator=(const gemvN1Params& other)
     {
-        a                 = other.a;
-        x                 = other.x;
-        y                 = other.y;
-        m                 = other.m;
-        k                 = other.k;
-        rsA               = other.rsA;
-        csA               = other.csA;
-        rsB               = other.rsB;
-        csB               = other.csB;
-        rsC               = other.rsC;
-        csC               = other.csC;
-        k_iter            = other.k_iter;
-        k_left            = other.k_left;
-        m_iter            = other.m_iter;
-        m_left            = other.m_left;
-        alpha             = other.alpha;
-        beta              = other.beta;
-        mmask_avx2        = other.mmask_avx2;
-        kmask_avx2        = other.kmask_avx2;
-        mmask_avx512_256  = other.mmask_avx512_256;
-        kmask_avx512_256  = other.kmask_avx512_256;
-        mmask_avx512      = other.mmask_avx512;
-        kmask_avx512      = other.kmask_avx512;
-        kmask_bf16_avx512 = other.kmask_bf16_avx512;
-        kmask_fp16_avx512 = other.kmask_fp16_avx512;
-        kmask_i8_avx512   = other.kmask_i8_avx512;
-        kernelOpsList     = other.kernelOpsList;
-        kernelOpsAttr     = other.kernelOpsAttr;
-        num_groups        = other.num_groups;
-        group_start       = other.group_start;
-        grpKernelOpsAttr  = other.grpKernelOpsAttr;
-        preKernelOpsAttr  = other.preKernelOpsAttr;
+        a                  = other.a;
+        x                  = other.x;
+        y                  = other.y;
+        m                  = other.m;
+        k                  = other.k;
+        rsA                = other.rsA;
+        csA                = other.csA;
+        rsB                = other.rsB;
+        csB                = other.csB;
+        rsC                = other.rsC;
+        csC                = other.csC;
+        k_iter             = other.k_iter;
+        k_left             = other.k_left;
+        m_iter             = other.m_iter;
+        m_left             = other.m_left;
+        alpha              = other.alpha;
+        beta               = other.beta;
+        mmask_avx2         = other.mmask_avx2;
+        kmask_avx2         = other.kmask_avx2;
+        mmask_avx512_256   = other.mmask_avx512_256;
+        kmask_avx512_256   = other.kmask_avx512_256;
+        mmask_avx512       = other.mmask_avx512;
+        kmask_avx512       = other.kmask_avx512;
+        kmask_bf16_avx512  = other.kmask_bf16_avx512;
+        kmask_fp16_avx512  = other.kmask_fp16_avx512;
+        kmask_i8_avx512    = other.kmask_i8_avx512;
+        kernelOpsList      = other.kernelOpsList;
+        kernelOpsAttr      = other.kernelOpsAttr;
+        num_groups         = other.num_groups;
+        group_start        = other.group_start;
+        quantKernelOpsAttr = other.quantKernelOpsAttr;
+        preKernelOpsAttr   = other.preKernelOpsAttr;
         return *this;
     }
 
@@ -727,28 +729,29 @@ struct gemvN1Params : public kernelParams
     // Destructor
     ~gemvN1Params()
     {
-        a                 = nullptr;
-        x                 = nullptr;
-        y                 = nullptr;
-        alpha             = nullptr;
-        beta              = nullptr;
-        k_iter            = 0;
-        k_left            = 0;
-        m_iter            = 0;
-        m_left            = 0;
-        mmask_avx2        = { 0, 0, 0, 0, 0, 0, 0, 0 };
-        kmask_avx2        = { 0, 0, 0, 0, 0, 0, 0, 0 };
-        mmask_avx512_256  = { 0 };
-        kmask_avx512_256  = { 0 };
-        mmask_avx512      = { 0 };
-        kmask_avx512      = { 0 };
-        kmask_bf16_avx512 = { 0 };
-        kmask_fp16_avx512 = { 0 };
-        kmask_i8_avx512   = { 0 };
-        kernelOpsList     = nullptr;
-        num_groups        = 0;
-        group_start       = 0;
-        grpKernelOpsAttr  = {};
+        a                  = nullptr;
+        x                  = nullptr;
+        y                  = nullptr;
+        alpha              = nullptr;
+        beta               = nullptr;
+        k_iter             = 0;
+        k_left             = 0;
+        m_iter             = 0;
+        m_left             = 0;
+        mmask_avx2         = { 0, 0, 0, 0, 0, 0, 0, 0 };
+        kmask_avx2         = { 0, 0, 0, 0, 0, 0, 0, 0 };
+        mmask_avx512_256   = { 0 };
+        kmask_avx512_256   = { 0 };
+        mmask_avx512       = { 0 };
+        kmask_avx512       = { 0 };
+        kmask_bf16_avx512  = { 0 };
+        kmask_fp16_avx512  = { 0 };
+        kmask_i8_avx512    = { 0 };
+        kernelOpsList      = nullptr;
+        num_groups         = 0;
+        group_start        = 0;
+        kernelOpsAttr      = nullptr;
+        quantKernelOpsAttr = nullptr;
     }
 };
 
@@ -796,8 +799,8 @@ struct gemvM1Params : public kernelParams
 
     std::array<int32_t, 8> nmask_avx2;
 
-    dlp_gemm_post_op*     kernelOpsList; // List of post-ops
-    dlp_gemm_post_op_attr kernelOpsAttr; // Attributes for post-ops
+    dlp_gemm_post_op*      kernelOpsList; // List of post-ops
+    dlp_gemm_post_op_attr* kernelOpsAttr; // Attributes for post-ops
 
     // Group-quantization state, consumed only by the quant GEMV kernels.
     // non-quant callers leave all of these zeroed.
@@ -805,30 +808,30 @@ struct gemvM1Params : public kernelParams
     md_t group_start;       // index of the first K-group
     md_t groups_per_panel;  // K-groups in a full KC panel
     md_t groups_last_panel; // K-groups in the trailing partial KC panel
-    dlp_gemm_quant_op_attr grpKernelOpsAttr;
+    dlp_gemm_quant_op_attr* quantKernelOpsAttr;
     // WOQ / in-kernel nibble widen pre-op state (see gemmParams).
-    dlp_gemm_pre_op_attr preKernelOpsAttr;
+    dlp_gemm_pre_op_attr* preKernelOpsAttr;
 
     // Constructor
-    gemvM1Params(void*                  X,
-                 void*                  B,
-                 void*                  Y,
-                 md_t                   N,
-                 md_t                   K,
-                 md_t                   rs_x,
-                 md_t                   cs_x,
-                 md_t                   rs_b,
-                 md_t                   cs_b,
-                 md_t                   rs_y,
-                 md_t                   cs_y,
-                 md_t                   n_sub_updated,
-                 md_t                   jc_cur_loop_rem,
-                 void*                  alpha_acc,
-                 void*                  beta_acc,
-                 dlp_gemm_post_op*      kernelOps        = nullptr,
-                 dlp_gemm_post_op_attr  kernelOpsAttr    = {},
-                 dlp_gemm_quant_op_attr grpKernelOpsAttr = {},
-                 dlp_gemm_pre_op_attr   preKernelOpsAttr = {})
+    gemvM1Params(void*                   X,
+                 void*                   B,
+                 void*                   Y,
+                 md_t                    N,
+                 md_t                    K,
+                 md_t                    rs_x,
+                 md_t                    cs_x,
+                 md_t                    rs_b,
+                 md_t                    cs_b,
+                 md_t                    rs_y,
+                 md_t                    cs_y,
+                 md_t                    n_sub_updated,
+                 md_t                    jc_cur_loop_rem,
+                 void*                   alpha_acc,
+                 void*                   beta_acc,
+                 dlp_gemm_post_op*       kernelOps,
+                 dlp_gemm_post_op_attr*  kernelOpsAttr,
+                 dlp_gemm_quant_op_attr* quantKernelOpsAttr = nullptr,
+                 dlp_gemm_pre_op_attr*   preKernelOpsAttr   = nullptr)
         : x(X)
         , b(B)
         , y(Y)
@@ -868,7 +871,7 @@ struct gemvM1Params : public kernelParams
         , group_start(0)
         , groups_per_panel(0)
         , groups_last_panel(0)
-        , grpKernelOpsAttr(grpKernelOpsAttr)
+        , quantKernelOpsAttr(quantKernelOpsAttr)
         , preKernelOpsAttr(preKernelOpsAttr)
     {
     }
@@ -914,7 +917,7 @@ struct gemvM1Params : public kernelParams
         , group_start(other.group_start)
         , groups_per_panel(other.groups_per_panel)
         , groups_last_panel(other.groups_last_panel)
-        , grpKernelOpsAttr(other.grpKernelOpsAttr)
+        , quantKernelOpsAttr(other.quantKernelOpsAttr)
         , preKernelOpsAttr(other.preKernelOpsAttr)
     {
     }
@@ -960,7 +963,7 @@ struct gemvM1Params : public kernelParams
         , group_start(other.group_start)
         , groups_per_panel(other.groups_per_panel)
         , groups_last_panel(other.groups_last_panel)
-        , grpKernelOpsAttr(other.grpKernelOpsAttr)
+        , quantKernelOpsAttr(other.quantKernelOpsAttr)
         , preKernelOpsAttr(other.preKernelOpsAttr)
     {
     }
@@ -968,47 +971,47 @@ struct gemvM1Params : public kernelParams
     // Copy assignment operator
     gemvM1Params& operator=(const gemvM1Params& other)
     {
-        x                 = other.x;
-        b                 = other.b;
-        y                 = other.y;
-        n                 = other.n;
-        k                 = other.k;
-        rsX               = other.rsX;
-        csX               = other.csX;
-        rsB               = other.rsB;
-        csB               = other.csB;
-        psB               = other.psB;
-        rsY               = other.rsY;
-        csY               = other.csY;
-        n_sub_updated     = other.n_sub_updated;
-        jc_cur_loop_rem   = other.jc_cur_loop_rem;
-        n_iter            = other.n_iter;
-        n_left            = other.n_left;
-        n_left_16         = other.n_left_16;
-        n_left_lt16       = other.n_left_lt16;
-        k_iter            = other.k_iter;
-        k_left            = other.k_left;
-        k_iter_sub_iter   = other.k_iter_sub_iter;
-        k_iter_sub_left   = other.k_iter_sub_left;
-        k_left_sub_iter   = other.k_left_sub_iter;
-        k_left_sub_left   = other.k_left_sub_left;
-        is_k_odd          = other.is_k_odd;
-        alpha             = other.alpha;
-        beta              = other.beta;
-        nmask_avx512      = other.nmask_avx512;
-        nmask_fp16_avx512 = other.nmask_fp16_avx512;
-        nmask_i8_avx512   = other.nmask_i8_avx512;
-        nmask_avx512_256  = other.nmask_avx512_256;
-        kLeftmask         = other.kLeftmask;
-        nmask_avx2        = other.nmask_avx2;
-        kernelOpsList     = other.kernelOpsList;
-        kernelOpsAttr     = other.kernelOpsAttr;
-        num_groups        = other.num_groups;
-        group_start       = other.group_start;
-        groups_per_panel  = other.groups_per_panel;
-        groups_last_panel = other.groups_last_panel;
-        grpKernelOpsAttr  = other.grpKernelOpsAttr;
-        preKernelOpsAttr  = other.preKernelOpsAttr;
+        x                  = other.x;
+        b                  = other.b;
+        y                  = other.y;
+        n                  = other.n;
+        k                  = other.k;
+        rsX                = other.rsX;
+        csX                = other.csX;
+        rsB                = other.rsB;
+        csB                = other.csB;
+        psB                = other.psB;
+        rsY                = other.rsY;
+        csY                = other.csY;
+        n_sub_updated      = other.n_sub_updated;
+        jc_cur_loop_rem    = other.jc_cur_loop_rem;
+        n_iter             = other.n_iter;
+        n_left             = other.n_left;
+        n_left_16          = other.n_left_16;
+        n_left_lt16        = other.n_left_lt16;
+        k_iter             = other.k_iter;
+        k_left             = other.k_left;
+        k_iter_sub_iter    = other.k_iter_sub_iter;
+        k_iter_sub_left    = other.k_iter_sub_left;
+        k_left_sub_iter    = other.k_left_sub_iter;
+        k_left_sub_left    = other.k_left_sub_left;
+        is_k_odd           = other.is_k_odd;
+        alpha              = other.alpha;
+        beta               = other.beta;
+        nmask_avx512       = other.nmask_avx512;
+        nmask_fp16_avx512  = other.nmask_fp16_avx512;
+        nmask_i8_avx512    = other.nmask_i8_avx512;
+        nmask_avx512_256   = other.nmask_avx512_256;
+        kLeftmask          = other.kLeftmask;
+        nmask_avx2         = other.nmask_avx2;
+        kernelOpsList      = other.kernelOpsList;
+        kernelOpsAttr      = other.kernelOpsAttr;
+        num_groups         = other.num_groups;
+        group_start        = other.group_start;
+        groups_per_panel   = other.groups_per_panel;
+        groups_last_panel  = other.groups_last_panel;
+        quantKernelOpsAttr = other.quantKernelOpsAttr;
+        preKernelOpsAttr   = other.preKernelOpsAttr;
         return *this;
     }
 
@@ -1022,35 +1025,35 @@ struct gemvM1Params : public kernelParams
     // Destructor
     ~gemvM1Params()
     {
-        x                 = nullptr;
-        b                 = nullptr;
-        y                 = nullptr;
-        alpha             = nullptr;
-        beta              = nullptr;
-        n_iter            = 0;
-        n_left            = 0;
-        n_left_16         = 0;
-        n_left_lt16       = 0;
-        k_iter            = 0;
-        k_left            = 0;
-        k_iter_sub_iter   = 0;
-        k_iter_sub_left   = 0;
-        k_left_sub_iter   = 0;
-        k_left_sub_left   = 0;
-        is_k_odd          = 0;
-        nmask_avx512      = 0;
-        nmask_fp16_avx512 = 0;
-        nmask_i8_avx512   = 0;
-        nmask_avx512_256  = 0;
-        kLeftmask         = 0;
-        nmask_avx2        = { 0, 0, 0, 0, 0, 0, 0, 0 };
-        kernelOpsList     = nullptr;
-        kernelOpsAttr     = {};
-        num_groups        = 0;
-        group_start       = 0;
-        groups_per_panel  = 0;
-        groups_last_panel = 0;
-        grpKernelOpsAttr  = {};
+        x                  = nullptr;
+        b                  = nullptr;
+        y                  = nullptr;
+        alpha              = nullptr;
+        beta               = nullptr;
+        n_iter             = 0;
+        n_left             = 0;
+        n_left_16          = 0;
+        n_left_lt16        = 0;
+        k_iter             = 0;
+        k_left             = 0;
+        k_iter_sub_iter    = 0;
+        k_iter_sub_left    = 0;
+        k_left_sub_iter    = 0;
+        k_left_sub_left    = 0;
+        is_k_odd           = 0;
+        nmask_avx512       = 0;
+        nmask_fp16_avx512  = 0;
+        nmask_i8_avx512    = 0;
+        nmask_avx512_256   = 0;
+        kLeftmask          = 0;
+        nmask_avx2         = { 0, 0, 0, 0, 0, 0, 0, 0 };
+        kernelOpsList      = nullptr;
+        kernelOpsAttr      = nullptr;
+        num_groups         = 0;
+        group_start        = 0;
+        groups_per_panel   = 0;
+        groups_last_panel  = 0;
+        quantKernelOpsAttr = nullptr;
     }
 };
 

@@ -169,7 +169,7 @@ DLP_GEMV(bfloat16, bfloat16, float, bf16bf16f32of32)
                                (bfloat16*)a_use, rs_a_use, cs_a_use, 1,
                                (bfloat16*)b_use, rs_b_use, cs_b_use, 0, 0,
                                c_use, rs_c, cs_c, (void*)&alpha, (void*)&beta,
-                               post_op_list, post_ops_attr);
+                               post_op_list, &post_ops_attr);
         }
 
         // Release pack buffers
@@ -283,7 +283,7 @@ DLP_GEMV(bfloat16, bfloat16, float, bf16bf16f32of32)
                 &(lcntx->dlp_kernel_hndl), 1, nc0, k, (bfloat16*)a_use,
                 rs_a_use, cs_a_use, 1, (bfloat16*)b_use, rs_b_use, cs_b_use,
                 n_sub_updated, jc_cur_loop_rem, c_use, rs_c, cs_c,
-                (void*)&alpha, (void*)&beta, post_op_list, post_ops_attr);
+                (void*)&alpha, (void*)&beta, post_op_list, &post_ops_attr);
 
             if (mtag_b == REORDERED) {
                 dlp_gemm_adjust_B_panel_reordered_jc(&jc, jc_cur_loop);
@@ -601,7 +601,7 @@ DLP_GEMM_5LOOP_AVX512BF16(bfloat16, bfloat16, float, bf16bf16f32of32)
                         (int16_t*)(b_use + (jr * kc0_updated)), rs_b_use,
                         cs_b_use, 0, 0, (c_use_ic + jr), rs_c_use, 1,
                         (void*)&alpha, (void*)&beta0, post_op_list,
-                        post_ops_attr);
+                        &post_ops_attr);
                 }
             }
         }
@@ -827,7 +827,7 @@ DLP_GEMV_F32_FALLBACK(bfloat16, bfloat16, float, bf16bf16f32of32)
                                (float*)a_use, rs_a_use, cs_a_use, 1,
                                (float*)b_use, rs_b_use, cs_b_use, 0, 0, c_use,
                                rs_c, cs_c, (void*)&alpha, (void*)&beta,
-                               post_op_list, post_ops_attr);
+                               post_op_list, &post_ops_attr);
         }
 
         if (cvt_a_buffer_bf16_f32 != NULL) {
@@ -941,7 +941,7 @@ DLP_GEMV_F32_FALLBACK(bfloat16, bfloat16, float, bf16bf16f32of32)
                 &(lcntx->dlp_kernel_hndl), 1, nc0, k, (float*)a_use, rs_a_use,
                 cs_a_use, 1, (float*)b_use, rs_b_use, cs_b_use, n_sub_updated,
                 jc_cur_loop_rem, c_use, rs_c, cs_c, (void*)&alpha, (void*)&beta,
-                post_op_list, post_ops_attr);
+                post_op_list, &post_ops_attr);
 
             if (mtag_b == REORDERED) {
                 dlp_gemm_adjust_B_panel_reordered_jc(&jc, jc_cur_loop);
@@ -1283,7 +1283,7 @@ DLP_GEMM_5LOOP_F32_FALLBACK(bfloat16, bfloat16, float, bf16bf16f32of32)
                         rs_a_use, cs_a_use, a_block_stride,
                         (float*)(b_use + jr), rs_b_use, cs_b_use, 0, 0,
                         (c_use_ic + jr), rs_c_use, 1, (void*)&alpha,
-                        (void*)&beta0, post_op_list, post_ops_attr);
+                        (void*)&beta0, post_op_list, &post_ops_attr);
                 }
             }
         }

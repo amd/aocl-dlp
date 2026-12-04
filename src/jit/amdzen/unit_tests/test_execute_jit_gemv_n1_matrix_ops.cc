@@ -254,7 +254,7 @@ class JitGemvN1MatrixOpsTest : public JitGeneratorTestBase
                     : logicalRows;
             dlp::kernels::gemvN1Params params(a.data(), x.data(), y.data(), m,
                                               1, 1, 1, 1, 1, 1, csC, &alpha,
-                                              &beta, &runtimeOp, attr);
+                                              &beta, &runtimeOp, &attr);
             params.m_iter = 1;
             params.m_left = fringe;
 
@@ -426,7 +426,7 @@ class JitGemvN1MatrixOpsTest : public JitGeneratorTestBase
 
         dlp::kernels::gemvN1Params params(a.data(), x.data(), y.data(), mr, 1,
                                           1, 1, 1, 1, 1, 1, &alpha, &beta,
-                                          &runtimeOp, attr);
+                                          &runtimeOp, &attr);
         params.m_iter = 1;
         params.m_left = 0;
 

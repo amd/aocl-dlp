@@ -36,6 +36,7 @@
 #include "jit_generator_utils.hh"
 #include "kernel_frame/kernel_frame_base.hh"
 #include "kernels/kernel_base.hh"
+#include "obj_utils_amdzen_jit.hh"
 #include "xbyak/xbyak.h"
 
 namespace amdzen::gen {

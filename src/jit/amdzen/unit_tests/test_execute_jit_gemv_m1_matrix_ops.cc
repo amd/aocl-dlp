@@ -164,7 +164,7 @@ class JitGemvM1MatrixOpsTest : public JitGeneratorTestBase
                                                                  : logicalRows;
             dlp::kernels::gemvM1Params params(x.data(), b.data(), y.data(), n,
                                               1, 1, 1, 1, 1, 1, csY, 0, 0,
-                                              &alpha, &beta, &runtimeOp, attr);
+                                              &alpha, &beta, &runtimeOp, &attr);
             params.n_iter = 1;
             params.n_left = fringe;
 

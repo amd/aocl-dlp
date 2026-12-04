@@ -275,12 +275,16 @@ aocl_gemm_s8s8s32ou8(const char      order,
     // failed. n=1 gemv copies B rather than packing (NR == 1) and needs no
     // pack-B kernel.
     lcntx_l.dlp_pack_kernel_hndl.pack_b_hndl.kernel_base = NULL;
-    dlp_init_and_get_packb_kernel_hndl(DLP_KERNEL_S8S8S32OU8, n_use, k_use,
-                                       rs_b_use, cs_b_use, &lcntx_l);
-    if ((dlp_cpuid_is_avx512vnni_configured() == TRUE) && (lcntx_l.blksz.NR > 1)
-        && (lcntx_l.dlp_pack_kernel_hndl.pack_b_hndl.kernel_base == NULL)) {
-        DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_JIT_KERNEL);
-        goto err_hndl;
+    if (mtag_b_use != REORDERED) {
+        dlp_init_and_get_packb_kernel_hndl(DLP_KERNEL_S8S8S32OU8, n_use, k_use,
+                                           rs_b_use, cs_b_use, &lcntx_l);
+
+        if ((dlp_cpuid_is_avx512vnni_configured() == TRUE)
+            && (lcntx_l.blksz.NR > 1)
+            && (lcntx_l.dlp_pack_kernel_hndl.pack_b_hndl.kernel_base == NULL)) {
+            DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_JIT_KERNEL);
+            goto err_hndl;
+        }
     }
 
     dlp_upd_pack_strides(DLP_KERNEL_S8S8S32OU8, &lcntx_l);

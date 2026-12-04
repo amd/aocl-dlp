@@ -1177,15 +1177,10 @@ jitFP16GEMVM1<KType>::generateKernel(utils::gemvM1GeneratorParams& params)
             lea(regYptr, ptr[regYptr + regTmp2 * cElemSize]);
 
             if (!params.kernelOps.empty()) {
-                mov(regTmp1,
-                    ptr[stackPtr
-                        + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                        + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
-                add(regTmp1, NR);
-                mov(ptr[stackPtr
-                        + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                        + offsetof(dlp_gemm_post_op_attr, post_op_c_j)],
-                    regTmp1);
+                utils::addAttrField(
+                    *this, regTmp1, stackPtr,
+                    offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                    offsetof(dlp_gemm_post_op_attr, post_op_c_j), NR);
             }
 
             sub(regNIter, 1);
@@ -2160,13 +2155,9 @@ jitFP16GEMVN1<KType>::generateMLoop(utils::gemvN1GeneratorParams& params,
     add(regYptr, regTmp1);
 
     if (!params.kernelOps.empty()) {
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
-        add(regTmp1, MR);
-        mov(ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)],
-            regTmp1);
+        utils::addAttrField(*this, regTmp1, stackPtr,
+                            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                            offsetof(dlp_gemm_post_op_attr, post_op_c_i), MR);
     }
 
     sub(regMIter, 1);

@@ -301,10 +301,13 @@ jitGEMMF32RD<KType>::generateIrLoop(utils::generatorParams& params)
 
         // Restore the original post_op_c_i from the JR-pushed stack slot
         // into gemmParams, so each IR loop starts from the correct value.
+        // regMiter is dead here (loaded just below), so it holds the attr
+        // pointer for the store; regTmp1 is the only other temp.
         mov(regTmp1, ptr[rsp]);
-        mov(ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)],
-            regTmp1);
+        utils::storeAttrField(*this, regMiter, stackPtr,
+                              offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                              offsetof(dlp_gemm_post_op_attr, post_op_c_i),
+                              regTmp1);
 
         mov(regMiter,
             ptr[stackPtr + offsetof(dlp::kernels::gemmParams, mIter)]);
@@ -405,9 +408,9 @@ jitGEMMF32RD<KType>::generateIrLoop(utils::generatorParams& params)
     }
 
     // check if is_last_k is set
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, is_last_k));
     test(regTmp1, regTmp1);
     je(label_store_result, T_NEAR);
 
@@ -494,15 +497,11 @@ jitGEMMF32RD<KType>::generateIrLoop(utils::generatorParams& params)
         calculateRowOffset(MR, regTmp1, regRsA);
         lea(regAptr, ptr[regAptr + regTmp1]);
 
-        // Update post_op_attr c_i. kernelOpsAttr is not a pointer, so adding
-        // two offsets at the same time is safe.
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
-        add(regTmp1, MR);
-        mov(ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)],
-            regTmp1);
+        // Update post_op_attr c_i: kernelOpsAttr is a pointer, so the
+        // field is updated in place through it (see utils::addAttrField).
+        utils::addAttrField(*this, regTmp1, stackPtr,
+                            offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                            offsetof(dlp_gemm_post_op_attr, post_op_c_i), MR);
 
         // decrement m_iter
         sub(regMiter, 1);
@@ -778,9 +777,9 @@ jitGEMMF32RD<KType>::generateJrLoop(utils::generatorParams& params)
 
     // before starting the Jr loop, save the value of post_op_c_i
     // so that it can be restored before every Ir loop.
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, post_op_c_i));
     push(regTmp1);
 
     mov(regJJCounter, 0);
@@ -799,15 +798,12 @@ jitGEMMF32RD<KType>::generateJrLoop(utils::generatorParams& params)
 
     RETURN_IF_ERROR(generateIrLoop(params));
 
-    // Update post_op_attr c_j. kernelOpsAttr is not a pointer, so adding
-    // two offsets at the same time is safe.
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
-    add(regTmp1, nSubBlockSize);
-    mov(ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, post_op_c_j)],
-        regTmp1);
+    // Update post_op_attr c_j: kernelOpsAttr is a pointer, so the
+    // field is updated in place through it (see utils::addAttrField).
+    utils::addAttrField(*this, regTmp1, stackPtr,
+                        offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                        offsetof(dlp_gemm_post_op_attr, post_op_c_j),
+                        nSubBlockSize);
 
     add(regJJCounter, nSubBlockSize);
     cmp(regJJCounter, NR);

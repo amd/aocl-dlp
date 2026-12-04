@@ -408,35 +408,40 @@ jitF32GEMVN1<KType>::scaleYWithBetaColStored(int mSize, bool betaOne)
     // beta scaling when output is bf16, where it is converted to accum type f32
     if (c_downscale < DLP_F32) {
         // Check for is_first_k
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_first_k)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, is_first_k));
         test(regTmp2, regTmp2);
         je(label_betaop_col, T_NEAR);
 
-        mov(regTmpYptr,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+        utils::loadAttrField(
+            *this, regTmpYptr, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
         // NULL check
         cmp(regTmpYptr, 0);
         je(label_betaop_col, T_NEAR);
 
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_j));
         lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]);
 
         add(regTmpYptr, regTmp2);
 
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, rs_c_downscale)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, rs_c_downscale));
         lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]); // BF16 stride
 
-        mov(regKIter,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+        utils::loadAttrField(
+            *this, regKIter, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_i));
 
         imul(regKIter, regTmp2);
         add(regTmpYptr, regKIter);
@@ -566,35 +571,40 @@ jitF32GEMVN1<KType>::scaleYWithBetaRowStored(int mSize, bool betaOne)
     // beta scaling when output is bf16, where it is converted to accum type f32
     if (c_downscale < DLP_F32) {
         // Check for is_first_k
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_first_k)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, is_first_k));
         test(regTmp2, regTmp2);
         je(label_betaop_row, T_NEAR);
 
-        mov(regTmpYptr,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+        utils::loadAttrField(
+            *this, regTmpYptr, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
         // NULL check
         cmp(regTmpYptr, 0);
         je(label_betaop_row, T_NEAR);
 
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_j));
         lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]);
 
         add(regTmpYptr, regTmp2);
 
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, rs_c_downscale)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, rs_c_downscale));
         lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]); // BF16 stride
 
-        mov(regKIter,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+        utils::loadAttrField(
+            *this, regKIter, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_i));
 
         imul(regKIter, regTmp2);
         add(regTmpYptr, regKIter);
@@ -1057,35 +1067,40 @@ jitF32GEMVN1<KType>::storeYValuesColStored(int mSize)
     // downscaling accum to bf16 before store, when output is of type bf16
     if (c_downscale < DLP_F32) {
         // Check for is_last_k
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, is_last_k));
         test(regTmp2, regTmp2);
         je(label_storeop_col, T_NEAR);
 
-        mov(regTmpYptr,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+        utils::loadAttrField(
+            *this, regTmpYptr, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
         // NULL check
         cmp(regTmpYptr, 0);
         je(label_storeop_col, T_NEAR);
 
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_j));
         lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]);
 
         add(regTmpYptr, regTmp2);
 
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, rs_c_downscale)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, rs_c_downscale));
         lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]); // BF16 stride
 
-        mov(regKIter,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+        utils::loadAttrField(
+            *this, regKIter, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_i));
 
         imul(regKIter, regTmp2);
         add(regTmpYptr, regKIter);
@@ -1206,40 +1221,40 @@ jitF32GEMVN1<KType>::storeYValuesRowStored(int mSize)
 
         // downscaling accum to bf16 before store, when output is of type bf16
         if (c_downscale < DLP_F32) {
-            mov(regTmp2,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+            utils::loadAttrField(
+                *this, regTmp2, stackPtr,
+                offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, is_last_k));
             test(regTmp2, regTmp2);
             je(label_storeop_row, T_NEAR);
 
-            mov(regTmpYptr,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+            utils::loadAttrField(
+                *this, regTmpYptr, stackPtr,
+                offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
             // NULL check
             cmp(regTmpYptr, 0);
             je(label_storeop_row, T_NEAR);
 
-            mov(regTmp2,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
+            utils::loadAttrField(
+                *this, regTmp2, stackPtr,
+                offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, post_op_c_j));
             lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]);
 
             add(regTmpYptr, regTmp2);
 
-            mov(regTmp2,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, rs_c_downscale)]);
+            utils::loadAttrField(
+                *this, regTmp2, stackPtr,
+                offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, rs_c_downscale));
             lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]); // BF16 stride
 
-            mov(regKIter,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+            utils::loadAttrField(
+                *this, regKIter, stackPtr,
+                offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, post_op_c_i));
 
             imul(regKIter, regTmp2);
             add(regTmpYptr, regKIter);
@@ -1559,10 +1574,10 @@ jitF32GEMVN1<KType>::generateKernel(utils::gemvN1GeneratorParams& params)
             // Gate post-ops on is_last_k: WoQ frames reuse this
             // kernel chunked over K and would otherwise re-apply per chunk.
             Xbyak::Label label_skip_kernel_ops;
-            mov(regTmp1,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+            utils::loadAttrField(
+                *this, regTmp1, stackPtr,
+                offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, is_last_k));
             test(regTmp1, regTmp1);
             je(label_skip_kernel_ops, T_NEAR);
 
@@ -1616,15 +1631,10 @@ jitF32GEMVN1<KType>::generateKernel(utils::gemvN1GeneratorParams& params)
         // Update post_op_c_i for the next m-iteration (similar to GEMM pattern)
         // This ensures each iteration uses the correct offset for post-ops
         if (c_downscale < DLP_F32 || !params.kernelOps.empty()) {
-            mov(regTmp1,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
-            add(regTmp1, MR);
-            mov(ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_i)],
-                regTmp1);
+            utils::addAttrField(
+                *this, regTmp1, stackPtr,
+                offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, post_op_c_i), MR);
         }
 
         sub(regMIter, 1);
@@ -1708,10 +1718,10 @@ jitF32GEMVN1<KType>::generateKernel(utils::gemvN1GeneratorParams& params)
             // Gate post-ops on is_last_k: WoQ frames reuse this
             // kernel chunked over K and would otherwise re-apply per chunk.
             Xbyak::Label label_skip_kernel_ops;
-            mov(regTmp1,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+            utils::loadAttrField(
+                *this, regTmp1, stackPtr,
+                offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, is_last_k));
             test(regTmp1, regTmp1);
             je(label_skip_kernel_ops, T_NEAR);
 
@@ -2200,36 +2210,41 @@ jitF32GEMVM1<KType>::scaleYWithBetaFringe(bool isBetaOne)
     // Handle downscaling of Y and scale beta
     if (c_downscale < DLP_F32) {
         // Check for is_first_k
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_first_k)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, is_first_k));
         test(regTmp2, regTmp2);
         je(label_beta_scale_fringe, T_NEAR);
 
         // Get the downscale buffer pointer
-        mov(regTmpYptr,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+        utils::loadAttrField(
+            *this, regTmpYptr, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
         // NULL check
         cmp(regTmpYptr, 0);
         je(label_beta_scale_fringe, T_NEAR);
 
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_j));
         lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]);
 
         add(regTmpYptr, regTmp2);
 
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, rs_c_downscale)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, rs_c_downscale));
         lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]); // BF16 stride
 
-        mov(regKIter,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+        utils::loadAttrField(
+            *this, regKIter, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_i));
 
         imul(regKIter, regTmp2);
         add(regTmpYptr, regKIter);
@@ -2381,41 +2396,41 @@ jitF32GEMVM1<KType>::scaleYWithBeta(bool nMask)
             // Handle downscaling of Y and scale beta
             if (c_downscale < DLP_F32) {
                 // Check for is_first_k
-                mov(regTmp2,
-                    ptr[stackPtr
-                        + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                        + offsetof(dlp_gemm_post_op_attr, is_first_k)]);
+                utils::loadAttrField(
+                    *this, regTmp2, stackPtr,
+                    offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                    offsetof(dlp_gemm_post_op_attr, is_first_k));
                 test(regTmp2, regTmp2);
                 je(label_beta_scale, T_NEAR);
 
                 // Get the downscale buffer pointer
-                mov(regTmpYptr,
-                    ptr[stackPtr
-                        + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                        + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+                utils::loadAttrField(
+                    *this, regTmpYptr, stackPtr,
+                    offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                    offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
                 // NULL check
                 cmp(regTmpYptr, 0);
                 je(label_beta_scale, T_NEAR);
 
-                mov(regTmp2,
-                    ptr[stackPtr
-                        + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                        + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
+                utils::loadAttrField(
+                    *this, regTmp2, stackPtr,
+                    offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                    offsetof(dlp_gemm_post_op_attr, post_op_c_j));
                 lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]);
 
                 add(regTmpYptr, regTmp2);
 
-                mov(regTmp2,
-                    ptr[stackPtr
-                        + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                        + offsetof(dlp_gemm_post_op_attr, rs_c_downscale)]);
+                utils::loadAttrField(
+                    *this, regTmp2, stackPtr,
+                    offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                    offsetof(dlp_gemm_post_op_attr, rs_c_downscale));
                 lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]); // BF16 stride
 
-                mov(regKIter,
-                    ptr[stackPtr
-                        + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                        + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+                utils::loadAttrField(
+                    *this, regKIter, stackPtr,
+                    offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                    offsetof(dlp_gemm_post_op_attr, post_op_c_i));
 
                 imul(regKIter, regTmp2);
                 add(regTmpYptr, regKIter);
@@ -2575,35 +2590,40 @@ jitF32GEMVM1<KType>::storeYValuesFringe()
 
     if (c_downscale < DLP_F32) {
         // Check for is_last_k
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, is_last_k));
         test(regTmp2, regTmp2);
         je(label_store_fringe, T_NEAR);
 
-        mov(regTmpYptr,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+        utils::loadAttrField(
+            *this, regTmpYptr, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
         // NULL check
         cmp(regTmpYptr, 0);
         je(label_store_fringe, T_NEAR);
 
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_j));
         lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]);
 
         add(regTmpYptr, regTmp2);
 
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, rs_c_downscale)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, rs_c_downscale));
         lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]); // BF16 stride
 
-        mov(regKIter,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+        utils::loadAttrField(
+            *this, regKIter, stackPtr,
+            offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_i));
 
         imul(regKIter, regTmp2);
         add(regTmpYptr, regKIter);
@@ -2705,40 +2725,40 @@ jitF32GEMVM1<KType>::storeYValues(bool nMask)
 
         if (c_downscale < DLP_F32) {
             // Check for is_last_k
-            mov(regTmp2,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+            utils::loadAttrField(
+                *this, regTmp2, stackPtr,
+                offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, is_last_k));
             test(regTmp2, regTmp2);
             je(label_store, T_NEAR);
 
-            mov(regTmpYptr,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+            utils::loadAttrField(
+                *this, regTmpYptr, stackPtr,
+                offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
             // NULL check
             cmp(regTmpYptr, 0);
             je(label_store, T_NEAR);
 
-            mov(regTmp2,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
+            utils::loadAttrField(
+                *this, regTmp2, stackPtr,
+                offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, post_op_c_j));
             lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]);
 
             add(regTmpYptr, regTmp2);
 
-            mov(regTmp2,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, rs_c_downscale)]);
+            utils::loadAttrField(
+                *this, regTmp2, stackPtr,
+                offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, rs_c_downscale));
             lea(regTmp2, ptr[regTmp2 * sizeof(bfloat16)]); // BF16 stride
 
-            mov(regKIter,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+            utils::loadAttrField(
+                *this, regKIter, stackPtr,
+                offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, post_op_c_i));
 
             imul(regKIter, regTmp2);
             add(regTmpYptr, regKIter);
@@ -2982,10 +3002,10 @@ jitF32GEMVM1<KType>::generateKernel(utils::gemvM1GeneratorParams& params)
             // Gate post-ops on is_last_k: WoQ frames reuse this
             // kernel chunked over K and would otherwise re-apply per chunk.
             Xbyak::Label label_skip_kernel_ops;
-            mov(regTmp1,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+            utils::loadAttrField(
+                *this, regTmp1, stackPtr,
+                offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, is_last_k));
             test(regTmp1, regTmp1);
             je(label_skip_kernel_ops, T_NEAR);
 
@@ -3036,15 +3056,10 @@ jitF32GEMVM1<KType>::generateKernel(utils::gemvM1GeneratorParams& params)
         // Update post_op_c_j for the next n-iteration (similar to GEMM pattern)
         // This ensures each iteration uses the correct offset for post-ops
         if (c_downscale < DLP_F32 || !params.kernelOps.empty()) {
-            mov(regTmp1,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
-            add(regTmp1, NR);
-            mov(ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_j)],
-                regTmp1);
+            utils::addAttrField(
+                *this, regTmp1, stackPtr,
+                offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, post_op_c_j), NR);
         }
 
         sub(regNIter, 1);
@@ -3194,10 +3209,10 @@ jitF32GEMVM1<KType>::generateKernel(utils::gemvM1GeneratorParams& params)
             // Gate post-ops on is_last_k: WoQ frames reuse this
             // kernel chunked over K and would otherwise re-apply per chunk.
             Xbyak::Label label_skip_kernel_ops;
-            mov(regTmp1,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+            utils::loadAttrField(
+                *this, regTmp1, stackPtr,
+                offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, is_last_k));
             test(regTmp1, regTmp1);
             je(label_skip_kernel_ops, T_NEAR);
 

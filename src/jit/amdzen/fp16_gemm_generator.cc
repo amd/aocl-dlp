@@ -79,9 +79,9 @@ jitFP16_GEMM<KType>::initializeParameters(bool mLoop)
     }
 
     // Load post_op_c_i for downscale buffer addressing
-    mov(regTmp2,
-        ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+    utils::loadAttrField(*this, regTmp2, stackPtr,
+                         offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, post_op_c_i));
 
     // Initialize parameter pointers from gemmParams structure
     mov(regCPtr, ptr[stackPtr + offsetof(dlp::kernels::gemmParams, c)]);
@@ -367,9 +367,9 @@ jitFP16_GEMM<KType>::generatePostOps(utils::generatorParams& params)
             return storeResult();
         }
 
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+        utils::loadAttrField(*this, regTmp1, stackPtr,
+                             offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                             offsetof(dlp_gemm_post_op_attr, is_last_k));
         test(regTmp1, regTmp1);
         je(local_intermediate_store, T_NEAR);
     }
@@ -449,26 +449,20 @@ jitFP16_GEMM<KType>::generatePostOps(utils::generatorParams& params)
 
         RETURN_IF_ERROR(processChunk(params, buildHeadChunk()));
 
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
-        lea(regTmp1, ptr[regTmp1 + CHUNK_COLS]);
-        mov(ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_j)],
-            regTmp1);
+        utils::addAttrField(*this, regTmp1, stackPtr,
+                            offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                            offsetof(dlp_gemm_post_op_attr, post_op_c_j),
+                            CHUNK_COLS);
 
         RETURN_IF_ERROR(
             processChunk(params, buildTailChunk(tailFp16Regs, tailCols)));
 
         add(rsp, tailStackSz);
 
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
-        lea(regTmp1, ptr[regTmp1 - CHUNK_COLS]);
-        mov(ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_j)],
-            regTmp1);
+        utils::addAttrField(*this, regTmp1, stackPtr,
+                            offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                            offsetof(dlp_gemm_post_op_attr, post_op_c_j),
+                            -CHUNK_COLS);
     }
 
     /* Of16 join: the chunk path falls through here on is_last_k; the
@@ -590,9 +584,9 @@ jitFP16_GEMM<KType>::processChunk(utils::generatorParams& params,
     if (!params.kernelOps.empty()) {
         Xbyak::Label local_skip;
 
-        mov(regTmp1,
-            ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+        utils::loadAttrField(*this, regTmp1, stackPtr,
+                             offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                             offsetof(dlp_gemm_post_op_attr, is_last_k));
         test(regTmp1, regTmp1);
         je(local_skip, T_NEAR);
 
@@ -865,9 +859,10 @@ jitFP16_GEMM<KType>::generateMLoop(utils::generatorParams& params)
     mov(regAPtr, regTmpAptr);
 
     lea(regTmp2, ptr[regTmp2 + MR]);
-    mov(ptr[stackPtr + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, post_op_c_i)],
-        regTmp2);
+    utils::storeAttrField(*this, regTmp1, stackPtr,
+                          offsetof(dlp::kernels::gemmParams, kernelOpsAttr),
+                          offsetof(dlp_gemm_post_op_attr, post_op_c_i),
+                          regTmp2);
 
     // Decrement M counter
     sub(regMiter, 1);

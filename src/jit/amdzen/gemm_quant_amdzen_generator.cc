@@ -334,8 +334,12 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
 {
     if (MR == 1) { // Quant GEMV M=1 kernel execution
         auto params = static_cast<dlp::kernels::gemvM1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_quant_op_attr>
+            quantKernelOpsAttrGuard(params->quantKernelOpsAttr);
 
-        md_t group_size = params->grpKernelOpsAttr.group_size;
+        md_t group_size = params->quantKernelOpsAttr->group_size;
         if ((group_size == 0) || (group_size > params->k)) {
             group_size = params->k; // defensive; the frame already normalises
         }
@@ -348,7 +352,7 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
         // group_size elements long.
         params->num_groups = params->k / group_size;
         params->group_start =
-            params->grpKernelOpsAttr.grp_post_op_k / group_size;
+            params->quantKernelOpsAttr->grp_post_op_k / group_size;
 
         params->k_iter = params->k / KC;
         params->k_left = params->k % KC;
@@ -394,11 +398,15 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
         kernel(params);
     } else if (NR == 1) { // Quant GEMV N=1 kernel execution
         auto params = static_cast<dlp::kernels::gemvN1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_quant_op_attr>
+            quantKernelOpsAttrGuard(params->quantKernelOpsAttr);
 
         // 64 int8 K elements per ZMM: 16 int32 lanes x 4 bytes per VNNI dword.
         const md_t kBlock = static_cast<md_t>(numElemsPerReg) * VNNI_CONST;
 
-        md_t group_size = params->grpKernelOpsAttr.group_size;
+        md_t group_size = params->quantKernelOpsAttr->group_size;
         if ((group_size == 0) || (group_size > params->k)) {
             group_size = params->k; // defensive; the frame already normalises
         }
@@ -411,7 +419,7 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
         // all.
         params->num_groups = params->k / group_size;
         params->group_start =
-            params->grpKernelOpsAttr.grp_post_op_k / group_size;
+            params->quantKernelOpsAttr->grp_post_op_k / group_size;
 
         params->k_iter = group_size / kBlock;
         params->k_left = group_size % kBlock;
@@ -443,6 +451,10 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
         kernel(params);
     } else { // Quant GEMM kernel execution
         auto params = static_cast<dlp::kernels::gemmParams*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_quant_op_attr>
+            quantKernelOpsAttrGuard(params->quantKernelOpsAttr);
 
         int processBlockSize = getProcessBlockSize();
         if (processBlockSize <= 0) {
@@ -460,12 +472,12 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
         params->kLeftmask = (1 << params->kLeftRem) - 1;
 
         // Precompute grouped-quant loop counts
-        md_t group_size = params->grpKernelOpsAttr.group_size;
+        md_t group_size = params->quantKernelOpsAttr->group_size;
         if (group_size == 0) {
             group_size = params->k; // defensive; frame already normalizes
         }
         params->nIter = (params->k + group_size - 1) / group_size; // num_groups
-        params->nLeft = params->grpKernelOpsAttr.grp_post_op_k / group_size;
+        params->nLeft = params->quantKernelOpsAttr->grp_post_op_k / group_size;
         params->kIterAP = group_size / VNNI_CONST;
 
         // Trailing group may be a partial K-remainder group when group_size
@@ -483,8 +495,8 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
 
         params->psA = MR * params->psA;
 
-        md_t og_post_op_c_i   = (params->kernelOpsAttr).post_op_c_i;
-        md_t og_grp_post_op_i = (params->grpKernelOpsAttr).grp_post_op_i;
+        md_t og_post_op_c_i   = (params->kernelOpsAttr)->post_op_c_i;
+        md_t og_grp_post_op_i = (params->quantKernelOpsAttr)->grp_post_op_i;
 
         md_t fringe_row_offset = mFullPieces * MR;
 
@@ -523,9 +535,9 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
                 (params->a) = (int8_t*)(params->a) + mFullPieces * params->psA;
                 (params->c) = utils::offsetOrNull(
                     (int32_t*)(params->c), mFullPieces * MR * params->rsC);
-                (params->grpKernelOpsAttr).grp_post_op_i =
+                (params->quantKernelOpsAttr)->grp_post_op_i =
                     og_grp_post_op_i + fringe_row_offset;
-                (params->kernelOpsAttr).post_op_c_i =
+                (params->kernelOpsAttr)->post_op_c_i =
                     og_post_op_c_i + fringe_row_offset;
                 int ker_idx = mPartialPieces * numNRVariants + kernel_n_idx;
                 utils::jit_kernel kernel = reinterpret_cast<utils::jit_kernel>(
@@ -533,7 +545,7 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
 
                 DLP_JIT_DEBUG_HELPER_BREAK(reinterpret_cast<void*>(kernel));
                 kernel(params);
-                (params->grpKernelOpsAttr).grp_post_op_i = og_grp_post_op_i;
+                (params->quantKernelOpsAttr)->grp_post_op_i = og_grp_post_op_i;
             }
 
             md_t k_updated =
@@ -542,14 +554,14 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
                 (int8_t*)(params->b) + elementsToProcess * k_updated / bByteDiv;
 
             c_jr = utils::offsetOrNull(c_jr, elementsToProcess);
-            (params->kernelOpsAttr).post_op_c_j += elementsToProcess;
-            (params->kernelOpsAttr).b_sum_offset += nFullpieces * 16;
-            (params->kernelOpsAttr).post_op_c_i = og_post_op_c_i;
+            (params->kernelOpsAttr)->post_op_c_j += elementsToProcess;
+            (params->kernelOpsAttr)->b_sum_offset += nFullpieces * 16;
+            (params->kernelOpsAttr)->post_op_c_i = og_post_op_c_i;
             // grp_post_op_j is the column base the kernel adds to
             // b_scale_factor, so it advances with the tile split just like
             // post_op_c_j and b_sum_offset. Without this the masked remainder
             // below would re-read the B scales of this tile's leading columns.
-            (params->grpKernelOpsAttr).grp_post_op_j += elementsToProcess;
+            (params->quantKernelOpsAttr)->grp_post_op_j += elementsToProcess;
 
             n -= elementsToProcess;
         }
@@ -580,9 +592,9 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
                 (params->a) = (int8_t*)(params->a) + mFullPieces * params->psA;
                 (params->c) = utils::offsetOrNull(
                     (int32_t*)(params->c), mFullPieces * MR * params->rsC);
-                (params->grpKernelOpsAttr).grp_post_op_i =
+                (params->quantKernelOpsAttr)->grp_post_op_i =
                     og_grp_post_op_i + fringe_row_offset;
-                (params->kernelOpsAttr).post_op_c_i =
+                (params->kernelOpsAttr)->post_op_c_i =
                     og_post_op_c_i + fringe_row_offset;
                 int ker_idx = mPartialPieces * numNRVariants + kernel_n_idx;
                 utils::jit_kernel kernel = reinterpret_cast<utils::jit_kernel>(
@@ -590,8 +602,8 @@ jitAmdZenGemmQuant::executeKernel(dlp::kernels::kernelParams* _params)
 
                 DLP_JIT_DEBUG_HELPER_BREAK(reinterpret_cast<void*>(kernel));
                 kernel(params);
-                (params->grpKernelOpsAttr).grp_post_op_i = og_grp_post_op_i;
-                (params->kernelOpsAttr).post_op_c_i      = og_post_op_c_i;
+                (params->quantKernelOpsAttr)->grp_post_op_i = og_grp_post_op_i;
+                (params->kernelOpsAttr)->post_op_c_i        = og_post_op_c_i;
             }
         }
     }
@@ -820,6 +832,11 @@ cleanup:
 dlp::kernels::kernelError
 jitAmdZenBF16Woq::executeWidenInKernel(dlp::kernels::gemmParams* params)
 {
+    dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr> kernelOpsAttrGuard(
+        params->kernelOpsAttr);
+    dlp::utils::objStateRestoreGuard<dlp_gemm_pre_op_attr>
+        preKernelOpsAttrGuard(params->preKernelOpsAttr);
+
     int processBlockSize = getProcessBlockSize();
     if (processBlockSize <= 0) {
         return dlp::kernels::kernelError::error;
@@ -836,12 +853,12 @@ jitAmdZenBF16Woq::executeWidenInKernel(dlp::kernels::gemmParams* params)
     params->kLeftRem  = params->kLeft % BF16_PACK;
     params->kLeftmask = (1 << params->kLeftRem) - 1;
 
-    md_t group_size = params->preKernelOpsAttr.group_size;
+    md_t group_size = (params->preKernelOpsAttr)->group_size;
     if (group_size == 0) {
         group_size = params->k;
     }
     params->nIter   = (params->k + group_size - 1) / group_size;
-    params->nLeft   = params->preKernelOpsAttr.pre_op_b_i / group_size;
+    params->nLeft   = (params->preKernelOpsAttr)->pre_op_b_i / group_size;
     params->kIterAP = group_size / BF16_PACK;
 
     md_t lastGroupK     = params->k - (params->nIter - 1) * group_size;
@@ -852,8 +869,8 @@ jitAmdZenBF16Woq::executeWidenInKernel(dlp::kernels::gemmParams* params)
 
     params->psA = MR * params->psA;
 
-    md_t og_post_op_c_i = (params->kernelOpsAttr).post_op_c_i;
-    md_t og_pre_op_b_j  = (params->preKernelOpsAttr).pre_op_b_j;
+    md_t og_post_op_c_i = (params->kernelOpsAttr)->post_op_c_i;
+    md_t og_pre_op_b_j  = (params->preKernelOpsAttr)->pre_op_b_j;
 
     // Split N in C++: full register-width panels, then a masked remainder.
     // Kernel index = mr_variant * numNRVariants + nr_variant.
@@ -885,7 +902,7 @@ jitAmdZenBF16Woq::executeWidenInKernel(dlp::kernels::gemmParams* params)
             (params->a) = (int16_t*)(params->a) + mFullPieces * params->psA;
             (params->c) = utils::offsetOrNull((float*)(params->c),
                                               mFullPieces * MR * params->rsC);
-            (params->kernelOpsAttr).post_op_c_i =
+            (params->kernelOpsAttr)->post_op_c_i =
                 og_post_op_c_i + mFullPieces * MR;
             int ker_idx = mPartialPieces * numNRVariants + kernel_n_idx;
             utils::jit_kernel kernel =
@@ -900,9 +917,9 @@ jitAmdZenBF16Woq::executeWidenInKernel(dlp::kernels::gemmParams* params)
             (int8_t*)(params->b) + elementsToProcess * k_updated / bByteDiv;
 
         c_jr = utils::offsetOrNull(c_jr, elementsToProcess);
-        (params->kernelOpsAttr).post_op_c_j += elementsToProcess;
-        (params->kernelOpsAttr).post_op_c_i = og_post_op_c_i;
-        (params->preKernelOpsAttr).pre_op_b_j =
+        (params->kernelOpsAttr)->post_op_c_j += elementsToProcess;
+        (params->kernelOpsAttr)->post_op_c_i = og_post_op_c_i;
+        (params->preKernelOpsAttr)->pre_op_b_j =
             og_pre_op_b_j + elementsToProcess;
 
         n -= elementsToProcess;
@@ -934,7 +951,7 @@ jitAmdZenBF16Woq::executeWidenInKernel(dlp::kernels::gemmParams* params)
             (params->a) = (int16_t*)(params->a) + mFullPieces * params->psA;
             (params->c) = utils::offsetOrNull((float*)(params->c),
                                               mFullPieces * MR * params->rsC);
-            (params->kernelOpsAttr).post_op_c_i =
+            (params->kernelOpsAttr)->post_op_c_i =
                 og_post_op_c_i + mFullPieces * MR;
             int ker_idx = mPartialPieces * numNRVariants + kernel_n_idx;
             utils::jit_kernel kernel =
@@ -942,7 +959,7 @@ jitAmdZenBF16Woq::executeWidenInKernel(dlp::kernels::gemmParams* params)
 
             DLP_JIT_DEBUG_HELPER_BREAK(reinterpret_cast<void*>(kernel));
             kernel(params);
-            (params->kernelOpsAttr).post_op_c_i = og_post_op_c_i;
+            (params->kernelOpsAttr)->post_op_c_i = og_post_op_c_i;
         }
     }
 

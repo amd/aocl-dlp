@@ -29,6 +29,7 @@
 #ifndef CAPI_KERNEL_FRAME_WRAPPERS_H
 #define CAPI_KERNEL_FRAME_WRAPPERS_H
 
+#include <assert.h>
 #include <stdint.h>
 
 #include "classic/aocl_gemm_metadata.h"
@@ -275,7 +276,6 @@ typedef enum
 
 typedef struct
 {
-    dlp_pack_info_hndl_t pack_a_hndl;
     dlp_pack_info_hndl_t pack_b_hndl;
 } dlp_pack_kernel_hndl_t;
 
@@ -356,22 +356,34 @@ typedef struct
 
 typedef struct
 {
-    dlp_gemm_block_size_t        blksz;
-    md_t                         blksz_set_mask;
-    opaq_fp_t                    kern_fun_ptr;
-    opaq_fp_t                    packa_fun_ptr;
-    opaq_fp_t                    packb_mxp_fun_ptr;
-    opaq_fp_t                    packb_fun_ptr;
-    opaq_fp_t                    unpackb_fun_ptr;
-    opaq_fp_t                    packsclb_fun_ptr;
-    dlp_gemm_pack_strides_t      pack_s;
-    dlp_gemm_sup_thres_t         sup_thres;
-    dlp_gemm_thread_info_t       thread_info;
-    dlp_kernel_hndl_t            dlp_kernel_hndl;
-    dlp_pack_kernel_hndl_t       dlp_pack_kernel_hndl;
-    dlp_gemm_kernel_hints_t      gemm_kernel_hints;
-    dlp_gemm_quant_kernel_hndl_t dlp_quant_kernel_hndl;
+    dlp_gemm_block_size_t blksz;
+    md_t                  blksz_set_mask;
+    opaq_fp_t             kern_fun_ptr;
+    opaq_fp_t             packa_fun_ptr;
+    opaq_fp_t             packb_fun_ptr;
+    opaq_fp_t             unpackb_fun_ptr;
+    union
+    {
+        opaq_fp_t packb_mxp_fun_ptr;
+        opaq_fp_t packsclb_fun_ptr;
+    };
+    dlp_gemm_pack_strides_t pack_s;
+    dlp_gemm_sup_thres_t    sup_thres;
+    dlp_gemm_thread_info_t  thread_info;
+    union
+    {
+        dlp_kernel_hndl_t            dlp_kernel_hndl;
+        dlp_gemm_quant_kernel_hndl_t dlp_quant_kernel_hndl;
+    };
+    dlp_pack_kernel_hndl_t  dlp_pack_kernel_hndl;
+    dlp_gemm_kernel_hints_t gemm_kernel_hints;
 } dlp_gemm_cntx_t;
+
+static_assert(
+    sizeof(dlp_gemm_cntx_t) <= 256,
+    "Crossing 256 byte boundary results in inefficient copy of the struct."
+    " This can lead to performance degradation for smaller inputs and should"
+    " therefore be carefully reviewed.");
 
 // C linkage for function declarations only
 DLP_BEGIN_EXTERN_C
@@ -474,9 +486,9 @@ dlp_execute_gemm_quant_kernel(dlp_gemm_quant_kernel_hndl_t* kernel_hndl,
                               void*                         alpha,
                               void*                         beta,
                               dlp_gemm_post_op*             post_ops_list,
-                              dlp_gemm_post_op_attr         post_ops_attr,
-                              dlp_gemm_pre_op_attr          pre_ops_attr,
-                              dlp_gemm_quant_op_attr        quant_op_attr);
+                              dlp_gemm_post_op_attr*        post_ops_attr,
+                              dlp_gemm_pre_op_attr*         pre_ops_attr,
+                              dlp_gemm_quant_op_attr*       quant_ops_attr);
 
 // S8-generated INT8 kernels require col_sum and accumulate
 // 128 * sum_k B[k, n] into it. F32, BF16, and U8-generated kernels pass NULL
@@ -494,26 +506,26 @@ dlp_execute_packb_kernel(dlp_pack_info_hndl_t kernel_hndl,
                          int32_t*             col_sum);
 
 void
-dlp_execute_kernel(dlp_kernel_hndl_t*    kernel_hndl,
-                   md_t                  m,
-                   md_t                  n,
-                   md_t                  k,
-                   void*                 A,
-                   md_t                  rs_a,
-                   md_t                  cs_a,
-                   md_t                  ps_a,
-                   void*                 B,
-                   md_t                  rs_b,
-                   md_t                  cs_b,
-                   md_t                  n_sub_updated,
-                   md_t                  jc_cur_loop_rem,
-                   void*                 C,
-                   md_t                  rs_c,
-                   md_t                  cs_c,
-                   void*                 alpha,
-                   void*                 beta,
-                   dlp_gemm_post_op*     post_ops_list,
-                   dlp_gemm_post_op_attr post_ops_attr);
+dlp_execute_kernel(dlp_kernel_hndl_t*     kernel_hndl,
+                   md_t                   m,
+                   md_t                   n,
+                   md_t                   k,
+                   void*                  A,
+                   md_t                   rs_a,
+                   md_t                   cs_a,
+                   md_t                   ps_a,
+                   void*                  B,
+                   md_t                   rs_b,
+                   md_t                   cs_b,
+                   md_t                   n_sub_updated,
+                   md_t                   jc_cur_loop_rem,
+                   void*                  C,
+                   md_t                   rs_c,
+                   md_t                   cs_c,
+                   void*                  alpha,
+                   void*                  beta,
+                   dlp_gemm_post_op*      post_ops_list,
+                   dlp_gemm_post_op_attr* post_ops_attr);
 
 DLP_END_EXTERN_C
 

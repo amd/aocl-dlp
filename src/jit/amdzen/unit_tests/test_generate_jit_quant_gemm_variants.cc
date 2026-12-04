@@ -313,7 +313,8 @@ TYPED_TEST(Bf16S4GeneratorTest, InKernelWidenConvertsSignedNibbles)
                                 | ((static_cast<uint8_t>(b1[j]) & 0x0F) << 4));
     }
 
-    dlp_gemm_pre_op_attr preOpsAttr{};
+    dlp_gemm_post_op_attr postOpsAttr{};
+    dlp_gemm_pre_op_attr  preOpsAttr{};
     preOpsAttr.scale_factor      = scales.data();
     preOpsAttr.scale_factor_len  = scales.size();
     preOpsAttr.scale_factor_type = DLP_F32;
@@ -326,7 +327,8 @@ TYPED_TEST(Bf16S4GeneratorTest, InKernelWidenConvertsSignedNibbles)
         a.data(), b.data(), c.data(), /*m=*/6, /*n=*/64, /*k=*/2,
         /*rs_a=*/2, /*cs_a=*/2, /*ps_a=*/2,
         /*rs_b=*/64, /*cs_b=*/1, /*ps_b=*/0,
-        /*rs_c=*/64, /*cs_c=*/1, &alpha, &beta, nullptr, {}, {}, preOpsAttr);
+        /*rs_c=*/64, /*cs_c=*/1, &alpha, &beta, nullptr, &postOpsAttr, nullptr,
+        &preOpsAttr);
     kernelParams.nIter   = 1;
     kernelParams.kIterBP = 1;
 
@@ -365,7 +367,8 @@ TYPED_TEST(Bf16S4GeneratorTest, InKernelWidenConvertsSignedNibbles)
         a.data(), b.data(), c.data(), /*m=*/6, /*n=*/64, /*k=*/2,
         /*rs_a=*/2, /*cs_a=*/2, /*ps_a=*/2,
         /*rs_b=*/64, /*cs_b=*/1, /*ps_b=*/0,
-        /*rs_c=*/64, /*cs_c=*/1, &alpha, &beta, nullptr, {}, {}, preOpsAttr);
+        /*rs_c=*/64, /*cs_c=*/1, &alpha, &beta, nullptr, &postOpsAttr, nullptr,
+        &preOpsAttr);
     bf16KernelParams.nIter   = 1;
     bf16KernelParams.kIterBP = 1;
 
@@ -432,7 +435,8 @@ TYPED_TEST(Bf16S4GeneratorTest, InKernelWidenAdvancesGroupScales)
         scales[16 + j] = 4.0f;
     }
 
-    dlp_gemm_pre_op_attr preOpsAttr{};
+    dlp_gemm_post_op_attr postOpsAttr{};
+    dlp_gemm_pre_op_attr  preOpsAttr{};
     preOpsAttr.scale_factor      = scales.data();
     preOpsAttr.scale_factor_len  = scales.size();
     preOpsAttr.scale_factor_type = DLP_F32;
@@ -445,7 +449,8 @@ TYPED_TEST(Bf16S4GeneratorTest, InKernelWidenAdvancesGroupScales)
         a.data(), b.data(), c.data(), /*m=*/1, /*n=*/16, /*k=*/4,
         /*rs_a=*/4, /*cs_a=*/2, /*ps_a=*/4,
         /*rs_b=*/16, /*cs_b=*/1, /*ps_b=*/0,
-        /*rs_c=*/16, /*cs_c=*/1, &alpha, &beta, nullptr, {}, {}, preOpsAttr);
+        /*rs_c=*/16, /*cs_c=*/1, &alpha, &beta, nullptr, &postOpsAttr, nullptr,
+        &preOpsAttr);
     kernelParams.nIter       = 2;
     kernelParams.kIterAP     = 1;
     kernelParams.kIterAPLast = 1;
@@ -505,6 +510,7 @@ TYPED_TEST(Bf16S4GeneratorTest, ScaleOuterDimensions)
         gen.ready();
 
         std::array<float, 16> c{};
+        dlp_gemm_post_op_attr postOpsAttr{};
         dlp_gemm_pre_op_attr  preOpsAttr{};
         preOpsAttr.scale_factor      = scaleData;
         preOpsAttr.scale_factor_len  = scaleLen;
@@ -519,8 +525,8 @@ TYPED_TEST(Bf16S4GeneratorTest, ScaleOuterDimensions)
             a.data(), b.data(), c.data(), /*m=*/1, /*n=*/16, /*k=*/2,
             /*rs_a=*/2, /*cs_a=*/2, /*ps_a=*/2,
             /*rs_b=*/16, /*cs_b=*/1, /*ps_b=*/0,
-            /*rs_c=*/16, /*cs_c=*/1, &alpha, &beta, nullptr, {}, {},
-            preOpsAttr);
+            /*rs_c=*/16, /*cs_c=*/1, &alpha, &beta, nullptr, &postOpsAttr,
+            nullptr, &preOpsAttr);
         kernelParams.nIter   = 1;
         kernelParams.kIterBP = 1;
 
@@ -612,7 +618,8 @@ TYPED_TEST(Bf16S4GeneratorTest, MultiGroupFullTileOddK)
         }
     }
 
-    dlp_gemm_pre_op_attr preOpsAttr{};
+    dlp_gemm_post_op_attr postOpsAttr{};
+    dlp_gemm_pre_op_attr  preOpsAttr{};
     preOpsAttr.scale_factor      = scales.data();
     preOpsAttr.scale_factor_len  = scales.size();
     preOpsAttr.scale_factor_type = DLP_F32;
@@ -625,7 +632,8 @@ TYPED_TEST(Bf16S4GeneratorTest, MultiGroupFullTileOddK)
         a.data(), b.data(), c.data(), /*m=*/M, /*n=*/N, /*k=*/K,
         /*rs_a=*/K, /*cs_a=*/2, /*ps_a=*/M * K,
         /*rs_b=*/N, /*cs_b=*/1, /*ps_b=*/0,
-        /*rs_c=*/N, /*cs_c=*/1, &alpha, &beta, nullptr, {}, {}, preOpsAttr);
+        /*rs_c=*/N, /*cs_c=*/1, &alpha, &beta, nullptr, &postOpsAttr, nullptr,
+        &preOpsAttr);
     kernelParams.nIter       = G;
     kernelParams.nLeft       = 0;
     kernelParams.kIterAP     = 1;

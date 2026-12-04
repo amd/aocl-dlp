@@ -883,6 +883,8 @@ jitAmdZenFP32::executeKernel(dlp::kernels::kernelParams* _params)
     // For GEMV(M1) execution
     if (MR == 1) {
         auto params = static_cast<dlp::kernels::gemvM1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
         // Setting the remaining values of gemvM1Params(that are not set as
         // part of it's parameterized constructor)
 
@@ -932,10 +934,12 @@ jitAmdZenFP32::executeKernel(dlp::kernels::kernelParams* _params)
 
         // Update post_op_c_j by the total n processed in this kernel call
         // (similar to GEMM pattern where post_op_c_j += elementsToProcess)
-        (params->kernelOpsAttr).post_op_c_j += params->n;
+        (params->kernelOpsAttr)->post_op_c_j += params->n;
 
     } else if (NR == 1) {
         auto params = static_cast<dlp::kernels::gemvN1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
         // Setting the remaining values of gemvN1Params(that are not set as
         // part of it's parameterized constructor) NOTE : The associated NR
         // value for the generated kernels is 16.
@@ -986,6 +990,8 @@ jitAmdZenFP32::executeKernel(dlp::kernels::kernelParams* _params)
         // Note: It is expected the generateAllKernels is called before
         // calling this function.
         auto params = static_cast<dlp::kernels::gemmParams*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
 
         int processBlockSize = getProcessBlockSize();
 
@@ -1027,10 +1033,12 @@ jitAmdZenFP32::executeKernel(dlp::kernels::kernelParams* _params)
 
         // Note: It is expected the generateAllKernels is called before
         // calling this function.
-        auto     params = static_cast<dlp::kernels::gemmParams*>(_params);
+        auto params = static_cast<dlp::kernels::gemmParams*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+                 kernelOpsAttrGuard(params->kernelOpsAttr);
         int      processBlockSize = getProcessBlockSize();
-        uint64_t og_post_op_c_i   = (params->kernelOpsAttr).post_op_c_i;
-        uint64_t og_post_op_c_j   = (params->kernelOpsAttr).post_op_c_j;
+        uint64_t og_post_op_c_i   = (params->kernelOpsAttr)->post_op_c_i;
+        uint64_t og_post_op_c_j   = (params->kernelOpsAttr)->post_op_c_j;
         float*   aPtr             = static_cast<float*>(params->a);
         float*   og_BPtr          = static_cast<float*>(params->b);
         float*   og_CPtr          = static_cast<float*>(params->c);
@@ -1040,7 +1048,7 @@ jitAmdZenFP32::executeKernel(dlp::kernels::kernelParams* _params)
 
         for (iter_t jr = 0; jr < og_n; jr += NR) {
             // Post ops meta attributes.
-            params->kernelOpsAttr.post_op_c_j = og_post_op_c_j + jr;
+            (params->kernelOpsAttr)->post_op_c_j = og_post_op_c_j + jr;
 
             md_t n    = dlp_min((og_n - jr), NR);
             params->n = n;
@@ -1163,10 +1171,12 @@ jitAmdZenFP32::executeKernel(dlp::kernels::kernelParams* _params)
 dlp::kernels::kernelError
 jitAmdZenFP32::executeKernelRD(dlp::kernels::kernelParams* _params)
 {
-    auto     params           = static_cast<dlp::kernels::gemmParams*>(_params);
-    int      processBlockSize = getProcessBlockSize();
-    uint64_t og_post_op_c_i   = (params->kernelOpsAttr).post_op_c_i;
-    uint64_t og_post_op_c_j_nrloop = (params->kernelOpsAttr).post_op_c_j;
+    auto params = static_cast<dlp::kernels::gemmParams*>(_params);
+    dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr> kernelOpsAttrGuard(
+        params->kernelOpsAttr);
+    int      processBlockSize      = getProcessBlockSize();
+    uint64_t og_post_op_c_i        = (params->kernelOpsAttr)->post_op_c_i;
+    uint64_t og_post_op_c_j_nrloop = (params->kernelOpsAttr)->post_op_c_j;
     float*   aPtr                  = static_cast<float*>(params->a);
     float*   og_BPtr               = static_cast<float*>(params->b);
     float*   og_CPtr               = static_cast<float*>(params->c);
@@ -1179,8 +1189,8 @@ jitAmdZenFP32::executeKernelRD(dlp::kernels::kernelParams* _params)
     // processBlockSize / vector-sized chunks (main + fringe).
     for (iter_t jr = 0; jr < og_n; jr += NR) {
         // Post ops meta attributes.
-        params->kernelOpsAttr.post_op_c_j = og_post_op_c_j_nrloop + jr;
-        uint64_t og_post_op_c_j           = (params->kernelOpsAttr).post_op_c_j;
+        (params->kernelOpsAttr)->post_op_c_j = og_post_op_c_j_nrloop + jr;
+        uint64_t og_post_op_c_j = (params->kernelOpsAttr)->post_op_c_j;
 
         md_t n    = dlp_min((og_n - jr), NR);
         params->n = n;
@@ -1229,7 +1239,7 @@ jitAmdZenFP32::executeKernelRD(dlp::kernels::kernelParams* _params)
                 // post_op_c_j attribute is updated inside assembly code. so
                 // reset it to the original value and increment properly.
                 og_post_op_c_j += elementsToProcess;
-                (params->kernelOpsAttr).post_op_c_j = og_post_op_c_j;
+                (params->kernelOpsAttr)->post_op_c_j = og_post_op_c_j;
             }
             // process remainder by dividing into powers of 2
             // For example, if nRemainder is 15, then we will process 8, 4,
@@ -1246,7 +1256,7 @@ jitAmdZenFP32::executeKernelRD(dlp::kernels::kernelParams* _params)
                     // post_op_c_j attribute is updated inside assembly code. so
                     // reset it to the original value and increment properly.
                     og_post_op_c_j += elementsToProcess;
-                    (params->kernelOpsAttr).post_op_c_j = og_post_op_c_j;
+                    (params->kernelOpsAttr)->post_op_c_j = og_post_op_c_j;
                 }
                 power--;
             }
@@ -1613,6 +1623,8 @@ jitAmdZenBF16::executeKernel(dlp::kernels::kernelParams* _params)
     // AVX512-BF16.
     if (MR == 1) {
         auto params = static_cast<dlp::kernels::gemvM1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
         // Setting the remaining values of gemvM1Params(that are not set as
         // part of it's parameterized constructor)
 
@@ -1648,6 +1660,8 @@ jitAmdZenBF16::executeKernel(dlp::kernels::kernelParams* _params)
 
     } else if (NR == 1) {
         auto params = static_cast<dlp::kernels::gemvN1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
 
         // Setting the remaining values of gemvN1Params(that are not set as
         // part of it's parameterized constructor) NOTE : The associated NR
@@ -1684,6 +1698,8 @@ jitAmdZenBF16::executeKernel(dlp::kernels::kernelParams* _params)
         kernel(params);
     } else {
         auto params = static_cast<dlp::kernels::gemmParams*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
 
         int processBlockSize = NR;
         // Since JR loop is in framework, the 'n' dimension passed to this
@@ -1721,7 +1737,7 @@ jitAmdZenBF16::executeKernel(dlp::kernels::kernelParams* _params)
         int  nFullpieces    = nBlockSize / numElemsPerReg;
         int  nRemainder     = nBlockSize % numElemsPerReg;
         int  rsB            = params->rsB;
-        int  og_post_op_c_i = (params->kernelOpsAttr).post_op_c_i;
+        int  og_post_op_c_i = (params->kernelOpsAttr)->post_op_c_i;
 
         // Process complete registers first (if any)
         if (nFullpieces > 0) {
@@ -1759,8 +1775,8 @@ jitAmdZenBF16::executeKernel(dlp::kernels::kernelParams* _params)
 
             params->b = bPtr + (elementsToProcess * (params->k + kPadSize));
             c_jr      = c_jr + elementsToProcess;
-            (params->kernelOpsAttr).post_op_c_i = og_post_op_c_i;
-            (params->kernelOpsAttr).post_op_c_j += elementsToProcess;
+            (params->kernelOpsAttr)->post_op_c_i = og_post_op_c_i;
+            (params->kernelOpsAttr)->post_op_c_j += elementsToProcess;
             n -= elementsToProcess;
         }
         if (nRemainder > 0) {
@@ -2097,9 +2113,11 @@ cleanup:
 dlp::kernels::kernelError
 jitAmdZenU8S8::executeKernel(dlp::kernels::kernelParams* _params)
 {
-    auto params = static_cast<dlp::kernels::gemvM1Params*>(_params);
-
     if (MR == 1) {
+        auto params = static_cast<dlp::kernels::gemvM1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
+
         numElemsPerReg = 16;
 
         int remainder     = params->k % 4;
@@ -2138,24 +2156,26 @@ jitAmdZenU8S8::executeKernel(dlp::kernels::kernelParams* _params)
             reinterpret_cast<utils::jit_gemv_m1_kernel>(
                 kernelCodeBlocks[kernel_idx]);
 
-        md_t og_post_op_c_j = (params->kernelOpsAttr).post_op_c_j;
+        md_t og_post_op_c_j = (params->kernelOpsAttr)->post_op_c_j;
         kernel(params);
         // post_op_c_j is updated inside the JIT kernel's N-loop. Reset it
         // to the saved value and increment by the total n processed.
         og_post_op_c_j += params->n;
-        (params->kernelOpsAttr).post_op_c_j = og_post_op_c_j;
+        (params->kernelOpsAttr)->post_op_c_j = og_post_op_c_j;
 
         return dlp::kernels::kernelError::success;
 
     } else if (NR == 1) {
         numElemsPerReg = 64;
 
-        auto params    = static_cast<dlp::kernels::gemvN1Params*>(_params);
+        auto params = static_cast<dlp::kernels::gemvN1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
         params->m_iter = params->m / MR;
         params->m_left = params->m % MR;
         params->k_iter = params->k / numElemsPerReg;
         params->k_left = params->k % numElemsPerReg;
-        // md_t og_post_ops_c_i = (params->kernelOpsAttr).post_op_c_i;
+        // md_t og_post_ops_c_i = (params->kernelOpsAttr)->post_op_c_i;
 
         // When k_left == 0, shifting by numElemsPerReg (64) is undefined
         // behavior since the shift count equals the bit width of uint64_t.
@@ -2176,6 +2196,8 @@ jitAmdZenU8S8::executeKernel(dlp::kernels::kernelParams* _params)
         kernel(params);
     } else {
         auto params = static_cast<dlp::kernels::gemmParams*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
 
         int processBlockSize = getProcessBlockSize();
         // Since JR loop is in framework, the 'n' dimension passed to this
@@ -2210,7 +2232,7 @@ jitAmdZenU8S8::executeKernel(dlp::kernels::kernelParams* _params)
         uint8_t* aPtr           = static_cast<uint8_t*>(params->a);
         int32_t* cPtr           = static_cast<int32_t*>(params->c);
         int32_t* c_jr           = cPtr;
-        md_t     og_post_op_c_i = (params->kernelOpsAttr).post_op_c_i;
+        md_t     og_post_op_c_i = (params->kernelOpsAttr)->post_op_c_i;
 
         md_t n = params->n;
 
@@ -2265,8 +2287,8 @@ jitAmdZenU8S8::executeKernel(dlp::kernels::kernelParams* _params)
             params->b = (int8_t*)(params->b) + elementsToProcess * k_updated;
 
             c_jr = utils::offsetOrNull(c_jr, elementsToProcess);
-            (params->kernelOpsAttr).post_op_c_i = og_post_op_c_i;
-            (params->kernelOpsAttr).post_op_c_j += elementsToProcess;
+            (params->kernelOpsAttr)->post_op_c_i = og_post_op_c_i;
+            (params->kernelOpsAttr)->post_op_c_j += elementsToProcess;
 
             n -= elementsToProcess;
         }
@@ -2625,6 +2647,8 @@ jitAmdZenS8::executeKernel(dlp::kernels::kernelParams* _params)
 {
     if (MR == 1) { // S8 GEMV M=1 kernel execution
         auto params = static_cast<dlp::kernels::gemvM1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
 
         numElemsPerReg = 16;
 
@@ -2700,15 +2724,17 @@ jitAmdZenS8::executeKernel(dlp::kernels::kernelParams* _params)
             reinterpret_cast<utils::jit_gemv_m1_kernel>(
                 kernelCodeBlocks[ker_idx]);
 
-        md_t og_post_op_c_j = (params->kernelOpsAttr).post_op_c_j;
+        md_t og_post_op_c_j = (params->kernelOpsAttr)->post_op_c_j;
         kernel(params);
         // post_op_c_j is updated inside the JIT kernel's N-loop. Reset it
         // to the saved value and increment by the total n processed.
         og_post_op_c_j += params->n;
-        (params->kernelOpsAttr).post_op_c_j = og_post_op_c_j;
+        (params->kernelOpsAttr)->post_op_c_j = og_post_op_c_j;
 
     } else if (NR == 1) { // S8 GEMV N=1 kernel execution
         auto params = static_cast<dlp::kernels::gemvN1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
 
         numElemsPerReg = (16 * VNNI_CONST); // 64 elements for AVX-512
         params->m_iter = params->m / MR;
@@ -2738,6 +2764,8 @@ jitAmdZenS8::executeKernel(dlp::kernels::kernelParams* _params)
 
     } else { // S8 GEMM kernel execution
         auto params = static_cast<dlp::kernels::gemmParams*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
 
         int processBlockSize = getProcessBlockSize();
 
@@ -2779,7 +2807,7 @@ jitAmdZenS8::executeKernel(dlp::kernels::kernelParams* _params)
         // Update panel stride of A to account for MR rows
         params->psA = MR * params->psA;
 
-        md_t og_post_op_c_i = (params->kernelOpsAttr).post_op_c_i;
+        md_t og_post_op_c_i = (params->kernelOpsAttr)->post_op_c_i;
 
         md_t nBlockSize  = (n >= processBlockSize) ? processBlockSize : n;
         md_t nFullpieces = nBlockSize / numElemsPerReg;
@@ -2837,8 +2865,8 @@ jitAmdZenS8::executeKernel(dlp::kernels::kernelParams* _params)
             params->b = (int8_t*)(params->b) + elementsToProcess * k_updated;
 
             c_jr = utils::offsetOrNull(c_jr, elementsToProcess);
-            (params->kernelOpsAttr).post_op_c_j += elementsToProcess;
-            (params->kernelOpsAttr).b_sum_offset += nFullpieces * 16;
+            (params->kernelOpsAttr)->post_op_c_j += elementsToProcess;
+            (params->kernelOpsAttr)->b_sum_offset += nFullpieces * 16;
 
             // The following line is necessary to ensure a subtle bug
             // does not occur. Unlike the classic kernels where the
@@ -2848,7 +2876,7 @@ jitAmdZenS8::executeKernel(dlp::kernels::kernelParams* _params)
             // kernelOpsAttr). Since the while(n) loop can execute
             // multiple times, any state variable, like post_op_c_i, if
             // modified inside kernel, it needs to be reverted.
-            (params->kernelOpsAttr).post_op_c_i = og_post_op_c_i;
+            (params->kernelOpsAttr)->post_op_c_i = og_post_op_c_i;
 
             n -= elementsToProcess;
         }
@@ -3167,6 +3195,8 @@ jitAmdZenFP16::executeKernel(dlp::kernels::kernelParams* _params)
     // FP16 GEMV M=1 execution
     if (MR == 1) {
         auto params = static_cast<dlp::kernels::gemvM1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
 
         params->n_iter = params->n / NR;
         params->n_left = params->n % NR;
@@ -3211,7 +3241,7 @@ jitAmdZenFP16::executeKernel(dlp::kernels::kernelParams* _params)
         kernel(params);
 
         // Update post_op_c_j by the total n processed in this kernel call
-        (params->kernelOpsAttr).post_op_c_j += params->n;
+        (params->kernelOpsAttr)->post_op_c_j += params->n;
 
         return dlp::kernels::kernelError::success;
     }
@@ -3219,6 +3249,8 @@ jitAmdZenFP16::executeKernel(dlp::kernels::kernelParams* _params)
     // FP16 GEMV N=1 execution
     if (NR == 1) {
         auto params = static_cast<dlp::kernels::gemvN1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
 
         params->m_iter = params->m / MR;
         params->m_left = params->m % MR;
@@ -3251,6 +3283,8 @@ jitAmdZenFP16::executeKernel(dlp::kernels::kernelParams* _params)
 
     // FP16 GEMM execution (MR > 1, NR > 1)
     auto params = static_cast<dlp::kernels::gemmParams*>(_params);
+    dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr> kernelOpsAttrGuard(
+        params->kernelOpsAttr);
 
     int  processBlockSize = getProcessBlockSize();
     md_t mFullPieces      = params->m / MR;
@@ -3268,11 +3302,11 @@ jitAmdZenFP16::executeKernel(dlp::kernels::kernelParams* _params)
     // sizeof(float) instead of sizeof(float16). c_downscale is a
     // build-time constant per kernel, so we cache the rail bool once here
     // and the conditional casts below are zero-cost on the hot path.
-    bool cIsF32 = ((params->kernelOpsAttr).c_stor_type == DLP_F32);
+    bool cIsF32 = ((params->kernelOpsAttr)->c_stor_type == DLP_F32);
 
     md_t rsB            = params->rsB;
     md_t n              = params->n;
-    md_t og_post_op_c_i = (params->kernelOpsAttr).post_op_c_i;
+    md_t og_post_op_c_i = (params->kernelOpsAttr)->post_op_c_i;
 
     md_t nBlockSize  = (n >= processBlockSize) ? processBlockSize : n;
     md_t nFullpieces = nBlockSize / numElemsPerReg;
@@ -3343,8 +3377,8 @@ jitAmdZenFP16::executeKernel(dlp::kernels::kernelParams* _params)
         } else {
             c_jr = c_jr + elementsToProcess;
         }
-        (params->kernelOpsAttr).post_op_c_i = og_post_op_c_i;
-        (params->kernelOpsAttr).post_op_c_j += elementsToProcess;
+        (params->kernelOpsAttr)->post_op_c_i = og_post_op_c_i;
+        (params->kernelOpsAttr)->post_op_c_j += elementsToProcess;
         n -= elementsToProcess;
     }
 
@@ -3665,6 +3699,8 @@ jitAmdZenF32FP16::executeKernel(dlp::kernels::kernelParams* _params)
     // F32×FP16→F32 GEMV M=1 execution
     if (MR == 1) {
         auto params = static_cast<dlp::kernels::gemvM1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
 
         params->n_iter = params->n / NR;
         params->n_left = params->n % NR;
@@ -3701,6 +3737,8 @@ jitAmdZenF32FP16::executeKernel(dlp::kernels::kernelParams* _params)
     // F32×FP16→F32 GEMV N=1 execution
     if (NR == 1) {
         auto params = static_cast<dlp::kernels::gemvN1Params*>(_params);
+        dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr>
+            kernelOpsAttrGuard(params->kernelOpsAttr);
 
         // K-iterations: process F32_PER_ZMM (16) elements at a time
         // x is FP16 but we load 16 FP16 → convert to 16 F32
@@ -3733,6 +3771,8 @@ jitAmdZenF32FP16::executeKernel(dlp::kernels::kernelParams* _params)
 
     // F32×FP16→F32 GEMM execution (MR > 1, NR > 1)
     auto params = static_cast<dlp::kernels::gemmParams*>(_params);
+    dlp::utils::objStateRestoreGuard<dlp_gemm_post_op_attr> kernelOpsAttrGuard(
+        params->kernelOpsAttr);
 
     int processBlockSize = getProcessBlockSize();
     int mFullPieces      = params->m / MR;
@@ -3746,7 +3786,7 @@ jitAmdZenF32FP16::executeKernel(dlp::kernels::kernelParams* _params)
     float* c_jr = cPtr;
 
     md_t n              = params->n;
-    md_t og_post_op_c_i = (params->kernelOpsAttr).post_op_c_i;
+    md_t og_post_op_c_i = (params->kernelOpsAttr)->post_op_c_i;
 
     int nBlockSize  = (n >= processBlockSize) ? processBlockSize : n;
     int nFullpieces = nBlockSize / numElemsPerReg;
@@ -3785,8 +3825,8 @@ jitAmdZenF32FP16::executeKernel(dlp::kernels::kernelParams* _params)
 
         params->b = (dlp::float16*)(params->b) + elementsToProcess;
         c_jr      = c_jr + elementsToProcess;
-        (params->kernelOpsAttr).post_op_c_i = og_post_op_c_i;
-        (params->kernelOpsAttr).post_op_c_j += elementsToProcess;
+        (params->kernelOpsAttr)->post_op_c_i = og_post_op_c_i;
+        (params->kernelOpsAttr)->post_op_c_j += elementsToProcess;
         n -= elementsToProcess;
     }
 

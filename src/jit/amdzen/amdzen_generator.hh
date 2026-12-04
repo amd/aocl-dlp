@@ -33,6 +33,7 @@
 #include "jit/jit_generator_base.hh"
 #include "jit_generator_utils.hh"
 #include "kernels/kernel_base.hh"
+#include "obj_utils_amdzen_jit.hh"
 #include "traits.hh"
 
 namespace amdzen::gen {
@@ -96,7 +97,7 @@ class jitAmdZenFP32 : public dlp::jit::gemmJitGenerator
         params->c = (*c_jr);
         params->n = elementsToProcess;
 
-        md_t og_post_op_c_j = (params->kernelOpsAttr).post_op_c_j;
+        md_t og_post_op_c_j = (params->kernelOpsAttr)->post_op_c_j;
 
         if (params->m >= MR) {
             params->mIter            = mFullPieces;
@@ -110,7 +111,7 @@ class jitAmdZenFP32 : public dlp::jit::gemmJitGenerator
 
         // Rd kernels overwrite the post_op_c_j value. So, we need to restore
         // it.
-        (params->kernelOpsAttr).post_op_c_j = og_post_op_c_j;
+        (params->kernelOpsAttr)->post_op_c_j = og_post_op_c_j;
 
         if (mPartialPieces) {
             (params->a) = (float*)(params->a) + mFullPieces * params->psA;
@@ -126,7 +127,7 @@ class jitAmdZenFP32 : public dlp::jit::gemmJitGenerator
         params->b = (float*)(params->b) + (elementsToProcess * params->csB);
         (*c_jr)   = (float*)(*c_jr) + (elementsToProcess * params->csC);
         n -= elementsToProcess;
-        (params->kernelOpsAttr).post_op_c_j += elementsToProcess;
+        (params->kernelOpsAttr)->post_op_c_j += elementsToProcess;
 
         // The following line is necessary to ensure a subtle bug does not
         // occur. Unlike the classic kernels where the kernelOpsAttr is
@@ -135,7 +136,7 @@ class jitAmdZenFP32 : public dlp::jit::gemmJitGenerator
         // (inside which is the kernelOpsAttr). Since the while(n) loop can
         // execute multiple times, any state variable, like post_op_c_i, if
         // modified inside kernel, it needs to be reverted.
-        (params->kernelOpsAttr).post_op_c_i = og_post_op_c_i;
+        (params->kernelOpsAttr)->post_op_c_i = og_post_op_c_i;
     }
 
     dlp::jit::jitGeneratorError generateAllKernels(

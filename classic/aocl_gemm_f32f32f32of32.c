@@ -488,15 +488,17 @@ aocl_gemm_f32f32f32of32(const char      order,
 
     // JIT pack B: required for F32 GEMM path.
     lcntx_l.dlp_pack_kernel_hndl.pack_b_hndl.kernel_base = NULL;
-    dlp_init_and_get_packb_kernel_hndl(DLP_KERNEL_F32F32F32OF32, n_use, k_use,
-                                       rs_b_use, cs_b_use, &lcntx_l);
+    if (mtag_b_use != REORDERED) {
+        dlp_init_and_get_packb_kernel_hndl(DLP_KERNEL_F32F32F32OF32, n_use,
+                                           k_use, rs_b_use, cs_b_use, &lcntx_l);
 
-    // n=1 gemv does not require a pack B kernel and is array copy if rs_b > 1.
-    // Need to avoid null check in that case.
-    if ((lcntx_l.blksz.NR > 1)
-        && (lcntx_l.dlp_pack_kernel_hndl.pack_b_hndl.kernel_base == NULL)) {
-        DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_JIT_KERNEL);
-        goto err_hndl;
+        // n=1 gemv does not require a pack B kernel and is array copy if rs_b
+        // > 1. Need to avoid null check in that case.
+        if ((lcntx_l.blksz.NR > 1)
+            && (lcntx_l.dlp_pack_kernel_hndl.pack_b_hndl.kernel_base == NULL)) {
+            DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_JIT_KERNEL);
+            goto err_hndl;
+        }
     }
 
     // Both inits are done, so the tile the packed buffers are written against

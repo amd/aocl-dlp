@@ -376,7 +376,7 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, int8_t, float, float, bf16s4f32of32, const)
                             a_block_stride, (bfloat16*)b_use_jr, rs_b_use,
                             cs_b_use, 0, 0, (c_use_ic + jr), rs_c_use, 1,
                             (void*)&alpha, (void*)&beta0, post_op_list,
-                            post_ops_attr, pre_ops_attr, quant_op_attr);
+                            &post_ops_attr, &pre_ops_attr, &quant_op_attr);
                     } else if (mtag_b_use == PACK_KC) {
                         bfloat16* b_use_jr =
                             (bfloat16*)b_use + (jr * kc0_updated);
@@ -388,7 +388,7 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, int8_t, float, float, bf16s4f32of32, const)
                             a_block_stride, (bfloat16*)b_use_jr, rs_b_use,
                             cs_b_use, 0, 0, (c_use_ic + jr), rs_c_use, 1,
                             (void*)&alpha, (void*)&beta0, post_op_list,
-                            post_ops_attr, pre_ops_attr, quant_op_attr);
+                            &post_ops_attr, &pre_ops_attr, &quant_op_attr);
                     } else // mtag_b_use == UNPACKED
                     {
                         int8_t* b_jr = b_reorder + (jr * kc0_updated) / 2;
@@ -405,8 +405,8 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, int8_t, float, float, bf16s4f32of32, const)
                             (void*)a_use, rs_a_use, cs_a_use, a_block_stride,
                             (void*)b_jr, rs_b_use, cs_b_use, 0, 0,
                             (void*)(c_use_ic + jr), rs_c_use, 1, (void*)&alpha,
-                            (void*)&beta0, post_op_list, post_ops_attr,
-                            pre_ops_attr, quant_op_attr);
+                            (void*)&beta0, post_op_list, &post_ops_attr,
+                            &pre_ops_attr, &quant_op_attr);
                     }
                 }
             }

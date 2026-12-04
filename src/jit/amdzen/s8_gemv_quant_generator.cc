@@ -46,14 +46,29 @@ using namespace Xbyak;
 // s8s8s32 group-quantized GEMV, N == 1
 // ---------------------------------------------------------------------------
 
-// Byte offsets into gemvN1Params and its two nested attribute structs.
+// Byte offset of a gemvN1Params member.
 #define N1_OFF(field) offsetof(dlp::kernels::gemvN1Params, field)
-#define N1_OPS_OFF(field)                                                      \
-    (offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)                       \
-     + offsetof(dlp_gemm_post_op_attr, field))
-#define N1_GRP_OFF(field)                                                      \
-    (offsetof(dlp::kernels::gemvN1Params, grpKernelOpsAttr)                    \
-     + offsetof(dlp_gemm_quant_op_attr, field))
+
+// kernelOpsAttr / quantKernelOpsAttr are *pointer* members of gemvN1Params, so
+// their fields cannot be addressed as a constant offset from the params
+// pointer; every access goes through the pointer (two-step load).
+//
+// Load an attr field into dst.
+#define N1_OPS_LOAD(dst, field)                                                \
+    utils::loadAttrField(*this, dst, stackPtr,                                 \
+                         offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),  \
+                         offsetof(dlp_gemm_post_op_attr, field))
+#define N1_GRP_LOAD(dst, field)                                                \
+    utils::loadAttrField(                                                      \
+        *this, dst, stackPtr,                                                  \
+        offsetof(dlp::kernels::gemvN1Params, quantKernelOpsAttr),              \
+        offsetof(dlp_gemm_quant_op_attr, field))
+// In-place "attr->field += value" (value: immediate or a Reg64 != scratch).
+// scratch only holds the attr pointer and is clobbered.
+#define N1_OPS_ADD(scratch, field, value)                                      \
+    utils::addAttrField(*this, scratch, stackPtr,                              \
+                        offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),   \
+                        offsetof(dlp_gemm_post_op_attr, field), value)
 
 template<utils::kernelInstrType KType>
 jitGEMVQuantN1<KType>::jitGEMVQuantN1(size_t maxSize)
@@ -160,7 +175,7 @@ jitGEMVQuantN1<KType>::initializeParameters(
 
     // Absolute output row origin, used to index the per-token A scales. The
     // m-loop advances this by MR per iteration.
-    mov(regTmp2, ptr[stackPtr + N1_GRP_OFF(grp_post_op_i)]);
+    N1_GRP_LOAD(regTmp2, grp_post_op_i);
 }
 
 template<utils::kernelInstrType KType>
@@ -348,7 +363,7 @@ jitGEMVQuantN1<KType>::conversionCompensationGroup(int mSize)
     const int nBands = (mSize + vnniWidth - 1) / vnniWidth;
 
     // Load b_col_sum_vec address.
-    mov(regTmp1, ptr[stackPtr + N1_OPS_OFF(b_col_sum_vec)]);
+    N1_OPS_LOAD(regTmp1, b_col_sum_vec);
     absoluteGroupIndex(regTmp3); // gAbs = group_start + regGIter
 
     // Broadcast the single scalar b_col_sum_vec[gAbs] to every lane
@@ -371,7 +386,7 @@ dlp::jit::jitGeneratorError
 jitGEMVQuantN1<KType>::loadBScaleBroadcast()
 {
     // Load address of b_scale_factor
-    mov(regTmp1, ptr[stackPtr + N1_GRP_OFF(b_scale_factor)]);
+    N1_GRP_LOAD(regTmp1, b_scale_factor);
 
     // Increment b_scale_factor address by group ldb if scales are per-group
     // (i.e., num_groups x 1)
@@ -382,7 +397,7 @@ jitGEMVQuantN1<KType>::loadBScaleBroadcast()
         // 2B for BF16)
         // regKIter is unused at this stage, hence temporarily loading it with
         // grp_post_op_ldb.
-        mov(regKIter, ptr[stackPtr + N1_GRP_OFF(grp_post_op_ldb)]);
+        N1_GRP_LOAD(regKIter, grp_post_op_ldb);
         imul(regTmp3, regKIter);
         lea(regTmp1, ptr[regTmp1 + regTmp3 * bScaleElemBytes()]);
     }
@@ -418,8 +433,8 @@ jitGEMVQuantN1<KType>::loadAScaleVector(int mSize)
 {
     const bool masked = ((mSize % vnniWidth) != 0);
 
-    mov(regTmp1, ptr[stackPtr + N1_GRP_OFF(a_scale_factor)]);
-    mov(regTmp3, ptr[stackPtr + N1_GRP_OFF(grp_post_op_lda)]);
+    N1_GRP_LOAD(regTmp1, a_scale_factor);
+    N1_GRP_LOAD(regTmp3, grp_post_op_lda);
 
     // Element offset of this tile's first row: row_base * lda (+ gAbs).
     mov(regKIter, regTmp2); // regTmp2 = grp_post_op_i
@@ -473,7 +488,7 @@ jitGEMVQuantN1<KType>::loadAScaleVector(int mSize)
 
     // Strided rows: scalar-copy into the stack scratch, widening bf16 to f32 on
     // the way in, then one vector load back.
-    mov(regTmp3, ptr[stackPtr + N1_GRP_OFF(grp_post_op_lda)]);
+    N1_GRP_LOAD(regTmp3, grp_post_op_lda);
     // regTmp3 now holds the per-row byte stride
     imul(regTmp3, regTmp3, aScaleElemBytes());
 
@@ -670,9 +685,9 @@ template<utils::kernelInstrType KType>
 void
 jitGEMVQuantN1<KType>::updateCBufferPointers()
 {
-    mov(regTmpYptr, ptr[stackPtr + N1_OPS_OFF(buf_downscale)]);
+    N1_OPS_LOAD(regTmpYptr, buf_downscale);
 
-    mov(regTmp1, ptr[stackPtr + N1_OPS_OFF(rs_c_downscale)]);
+    N1_OPS_LOAD(regTmp1, rs_c_downscale);
     if (c_downscale == DLP_BF16) {
         lea(regTmp1, ptr[regTmp1 * 2]);
     } else {
@@ -681,7 +696,7 @@ jitGEMVQuantN1<KType>::updateCBufferPointers()
 
     // post_op_c_i is kept current in memory by the m-loop, so it is the row
     // origin of the tile being stored.
-    mov(regKIter, ptr[stackPtr + N1_OPS_OFF(post_op_c_i)]);
+    N1_OPS_LOAD(regKIter, post_op_c_i);
     imul(regKIter, regTmp1);
     add(regTmpYptr, regKIter);
 }
@@ -794,7 +809,7 @@ jitGEMVQuantN1<KType>::generatePostOps(utils::gemvN1GeneratorParams& params,
     // Chunked-K frames would otherwise re-apply post-ops per chunk. The
     // sym-quant GEMV frame always marks a single chunk, but the gate keeps the
     // contract identical to every other kernel here.
-    mov(regTmp1, ptr[stackPtr + N1_OPS_OFF(is_last_k)]);
+    N1_OPS_LOAD(regTmp1, is_last_k);
     test(regTmp1, regTmp1);
     je(skipPostOps, T_NEAR);
 
@@ -1045,9 +1060,7 @@ jitGEMVQuantN1<KType>::generateKernel(utils::quantGemvN1GeneratorParams& params)
 
         // Keep post_op_c_i current, since the post-op emitter and the
         // downscale-buffer addressing both read it from memory.
-        mov(regTmp1, ptr[stackPtr + N1_OPS_OFF(post_op_c_i)]);
-        add(regTmp1, MR); // post_op_c_i += MR
-        mov(ptr[stackPtr + N1_OPS_OFF(post_op_c_i)], regTmp1);
+        N1_OPS_ADD(regTmp1, post_op_c_i, MR); // post_op_c_i += MR
 
         sub(regMIter, 1); // m_iter -= 1
         jnz(mLoopBegin, T_NEAR);
@@ -1076,13 +1089,40 @@ jitGEMVQuantN1<KType>::generateKernel(utils::quantGemvN1GeneratorParams& params)
 // s8s8s32 group-quantized GEMV, M == 1
 // ---------------------------------------------------------------------------
 
+// Byte offset of a gemvM1Params member.
 #define M1_OFF(field) offsetof(dlp::kernels::gemvM1Params, field)
-#define M1_OPS_OFF(field)                                                      \
-    (offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)                       \
-     + offsetof(dlp_gemm_post_op_attr, field))
-#define M1_GRP_OFF(field)                                                      \
-    (offsetof(dlp::kernels::gemvM1Params, grpKernelOpsAttr)                    \
-     + offsetof(dlp_gemm_quant_op_attr, field))
+
+// Attr fields are accessed through the attr pointers (see N1_OPS_LOAD above).
+//
+// Load an attr field into dst.
+#define M1_OPS_LOAD(dst, field)                                                \
+    utils::loadAttrField(*this, dst, stackPtr,                                 \
+                         offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),  \
+                         offsetof(dlp_gemm_post_op_attr, field))
+#define M1_GRP_LOAD(dst, field)                                                \
+    utils::loadAttrField(                                                      \
+        *this, dst, stackPtr,                                                  \
+        offsetof(dlp::kernels::gemvM1Params, quantKernelOpsAttr),              \
+        offsetof(dlp_gemm_quant_op_attr, field))
+// In-place "attr->field += value" (value: immediate or a Reg64 != scratch).
+// scratch only holds the attr pointer and is clobbered.
+#define M1_OPS_ADD(scratch, field, value)                                      \
+    utils::addAttrField(*this, scratch, stackPtr,                              \
+                        offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),   \
+                        offsetof(dlp_gemm_post_op_attr, field), value)
+#define M1_GRP_ADD(scratch, field, value)                                      \
+    utils::addAttrField(                                                       \
+        *this, scratch, stackPtr,                                              \
+        offsetof(dlp::kernels::gemvM1Params, quantKernelOpsAttr),              \
+        offsetof(dlp_gemm_quant_op_attr, field), value)
+// dst <- the grp attr pointer itself, plus a field offset within it, for sites
+// that read several fields through one pointer register (dst is typically
+// overwritten by one of the fields last).
+#define M1_GRP_PTR(dst)                                                        \
+    utils::loadAttrPtr(                                                        \
+        *this, dst, stackPtr,                                                  \
+        offsetof(dlp::kernels::gemvM1Params, quantKernelOpsAttr))
+#define M1_GRP_FLD(field) offsetof(dlp_gemm_quant_op_attr, field)
 
 // Stack scratch: [rsp+8] groups remaining in the current KC panel. The
 // absolute K-group index used to live at [rsp+0], but three address
@@ -1465,12 +1505,12 @@ jitGEMVQuantM1<KType>::conversionCompensationGroup(bool nMask)
     const int bands = activeBands(nMask);
     const int mBand = maskedBand(nMask);
 
-    mov(regTmp1, ptr[stackPtr + M1_OPS_OFF(b_col_sum_vec)]);
-    mov(regTmp2, ptr[stackPtr + M1_OPS_OFF(b_sum_offset)]);
+    M1_OPS_LOAD(regTmp1, b_col_sum_vec);
+    M1_OPS_LOAD(regTmp2, b_sum_offset);
 
     // + gAbs * grp_post_op_sum_ld
-    mov(regKSubIter, regGAbs);
-    imul(regKSubIter, ptr[stackPtr + M1_GRP_OFF(grp_post_op_sum_ld)]);
+    M1_GRP_LOAD(regKSubIter, grp_post_op_sum_ld);
+    imul(regKSubIter, regGAbs);
     add(regTmp2, regKSubIter);
 
     lea(regTmp1, ptr[regTmp1 + regTmp2 * sizeof(int32_t)]);
@@ -1499,12 +1539,12 @@ jitGEMVQuantM1<KType>::loadBScaleVectors(bool nMask)
     const int bands = activeBands(nMask);
     const int mBand = maskedBand(nMask);
 
-    mov(regTmp1, ptr[stackPtr + M1_GRP_OFF(b_scale_factor)]);
-    mov(regTmp2, ptr[stackPtr + M1_GRP_OFF(grp_post_op_j)]);
+    M1_GRP_LOAD(regTmp1, b_scale_factor);
+    M1_GRP_LOAD(regTmp2, grp_post_op_j);
 
     if (bPerGroupK) {
-        mov(regKSubIter, regGAbs);
-        imul(regKSubIter, ptr[stackPtr + M1_GRP_OFF(grp_post_op_ldb)]);
+        M1_GRP_LOAD(regKSubIter, grp_post_op_ldb);
+        imul(regKSubIter, regGAbs);
         add(regTmp2, regKSubIter);
     }
 
@@ -1542,11 +1582,14 @@ template<utils::kernelInstrType KType>
 dlp::jit::jitGeneratorError
 jitGEMVQuantM1<KType>::loadAScaleBroadcast()
 {
-    mov(regTmp1, ptr[stackPtr + M1_GRP_OFF(a_scale_factor)]);
+    // regTmp1 holds the grp attr pointer while grp_post_op_i / lda are read
+    // through it; it is then overwritten with a_scale_factor.
+    M1_GRP_PTR(regTmp1);
 
     // row_base * lda, where row_base is grp_post_op_i (0 on this path).
-    mov(regTmp2, ptr[stackPtr + M1_GRP_OFF(grp_post_op_i)]);
-    imul(regTmp2, ptr[stackPtr + M1_GRP_OFF(grp_post_op_lda)]);
+    mov(regTmp2, ptr[regTmp1 + M1_GRP_FLD(grp_post_op_i)]);
+    imul(regTmp2, ptr[regTmp1 + M1_GRP_FLD(grp_post_op_lda)]);
+    mov(regTmp1, ptr[regTmp1 + M1_GRP_FLD(a_scale_factor)]);
 
     if (aPerGroupK) {
         add(regTmp2, regGAbs);
@@ -1703,9 +1746,9 @@ template<utils::kernelInstrType KType>
 void
 jitGEMVQuantM1<KType>::updateYBufferPointers()
 {
-    mov(regTmpYptr, ptr[stackPtr + M1_OPS_OFF(buf_downscale)]);
+    M1_OPS_LOAD(regTmpYptr, buf_downscale);
 
-    mov(regTmp1, ptr[stackPtr + M1_OPS_OFF(post_op_c_j)]);
+    M1_OPS_LOAD(regTmp1, post_op_c_j);
     if (c_downscale == DLP_BF16) {
         lea(regTmp1, ptr[regTmp1 * 2]);
     } else {
@@ -1793,7 +1836,7 @@ jitGEMVQuantM1<KType>::generatePostOps(utils::gemvM1GeneratorParams& params,
 
     Xbyak::Label skipPostOps;
 
-    mov(regTmp1, ptr[stackPtr + M1_OPS_OFF(is_last_k)]);
+    M1_OPS_LOAD(regTmp1, is_last_k);
     test(regTmp1, regTmp1);
     je(skipPostOps, T_NEAR);
 
@@ -1949,17 +1992,9 @@ jitGEMVQuantM1<KType>::emitNTile(utils::quantGemvM1GeneratorParams& params,
     // Advance the per-tile column bases this kernel owns. b_sum_offset,
     // post_op_c_j and grp_post_op_j all index the absolute output column, so
     // they move with the n loop; the orchestrator restores them afterwards.
-    mov(regTmp2, ptr[stackPtr + M1_OPS_OFF(b_sum_offset)]);
-    add(regTmp2, tileCols);
-    mov(ptr[stackPtr + M1_OPS_OFF(b_sum_offset)], regTmp2);
-
-    mov(regTmp2, ptr[stackPtr + M1_OPS_OFF(post_op_c_j)]);
-    add(regTmp2, tileCols);
-    mov(ptr[stackPtr + M1_OPS_OFF(post_op_c_j)], regTmp2);
-
-    mov(regTmp2, ptr[stackPtr + M1_GRP_OFF(grp_post_op_j)]);
-    add(regTmp2, tileCols);
-    mov(ptr[stackPtr + M1_GRP_OFF(grp_post_op_j)], regTmp2);
+    M1_OPS_ADD(regTmp2, b_sum_offset, tileCols);
+    M1_OPS_ADD(regTmp2, post_op_c_j, tileCols);
+    M1_GRP_ADD(regTmp2, grp_post_op_j, tileCols);
 
     mov(regTmp2, tileCols);
     add(regIncN, regTmp2);

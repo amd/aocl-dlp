@@ -154,9 +154,10 @@ jitU8S8VNNI_GEMVN1<KType>::initializeParameters()
 
     // Load post_op_c_i for downscale buffer addressing (if using downscale)
     if (c_downscale != DLP_S32) {
-        mov(regTmp2,
-            ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
+        utils::loadAttrField(
+            *this, regTmp2, stackPtr,
+            offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+            offsetof(dlp_gemm_post_op_attr, post_op_c_i));
     }
 
     mov(regAptr, ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, a)]);
@@ -182,13 +183,13 @@ template<utils::kernelInstrType KType>
 void
 jitU8S8VNNI_GEMVN1<KType>::updateCBufferPointers()
 {
-    mov(regTmpYptr,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+    utils::loadAttrField(*this, regTmpYptr, stackPtr,
+                         offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, rs_c_downscale)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, rs_c_downscale));
 
     if (c_downscale == DLP_BF16 || c_downscale == DLP_F16) {
         lea(regTmp1, ptr[regTmp1 * 2]);
@@ -942,9 +943,9 @@ jitU8S8VNNI_GEMVN1<KType>::generateIrLoop(int mSize)
     // flag toggled around the f32 storeResult emission inside the if.
     Xbyak::Label label_storey;
     Xbyak::Label label_post_storey;
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, is_last_k));
     test(regTmp1, regTmp1);
     je(label_storey, T_NEAR);
 
@@ -1036,15 +1037,10 @@ jitU8S8VNNI_GEMVN1<KType>::generateMLoop(utils::gemvN1GeneratorParams& params)
         // Update post_op_c_i for the next m-iteration.
         // This ensures each iteration uses the correct offset for post-ops
         if (c_downscale != DLP_S32 || !params.kernelOps.empty()) {
-            mov(regTmp1,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_i)]);
-            add(regTmp1, MR);
-            mov(ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, post_op_c_i)],
-                regTmp1);
+            utils::addAttrField(
+                *this, regTmp1, stackPtr,
+                offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, post_op_c_i), MR);
         }
 
         sub(regMIter, 1);
@@ -2025,13 +2021,13 @@ template<utils::kernelInstrType KType>
 void
 jitU8S8VNNI_GEMVM1<KType>::updateYBufferPointers()
 {
-    mov(regTmpYptr,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, buf_downscale)]);
+    utils::loadAttrField(*this, regTmpYptr, stackPtr,
+                         offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, buf_downscale));
 
-    mov(regTmp1,
-        ptr[stackPtr + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-            + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
+    utils::loadAttrField(*this, regTmp1, stackPtr,
+                         offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                         offsetof(dlp_gemm_post_op_attr, post_op_c_j));
 
     if (c_downscale == DLP_BF16 || c_downscale == DLP_F16) {
         lea(regTmp1, ptr[regTmp1 * 2]);
@@ -2261,10 +2257,10 @@ jitU8S8VNNI_GEMVM1<KType>::generateKernel(utils::gemvM1GeneratorParams& params)
             // s8_gemm_generator.cc.
             Xbyak::Label label_storey;
             Xbyak::Label label_post_storey;
-            mov(regTmp1,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+            utils::loadAttrField(
+                *this, regTmp1, stackPtr,
+                offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, is_last_k));
             test(regTmp1, regTmp1);
             je(label_storey, T_NEAR);
 
@@ -2318,15 +2314,10 @@ jitU8S8VNNI_GEMVM1<KType>::generateKernel(utils::gemvM1GeneratorParams& params)
 
             // Update post_op_c_j for the next n-iteration.
             if (c_downscale != DLP_S32 || !params.kernelOps.empty()) {
-                mov(regTmp2,
-                    ptr[stackPtr
-                        + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                        + offsetof(dlp_gemm_post_op_attr, post_op_c_j)]);
-                add(regTmp2, NR);
-                mov(ptr[stackPtr
-                        + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                        + offsetof(dlp_gemm_post_op_attr, post_op_c_j)],
-                    regTmp2);
+                utils::addAttrField(
+                    *this, regTmp2, stackPtr,
+                    offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                    offsetof(dlp_gemm_post_op_attr, post_op_c_j), NR);
             }
 
             sub(regNIter, 1);
@@ -2468,10 +2459,10 @@ jitU8S8VNNI_GEMVM1<KType>::generateKernel(utils::gemvM1GeneratorParams& params)
             // s8_gemm_generator.cc.
             Xbyak::Label label_storey;
             Xbyak::Label label_post_storey;
-            mov(regTmp1,
-                ptr[stackPtr
-                    + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)
-                    + offsetof(dlp_gemm_post_op_attr, is_last_k)]);
+            utils::loadAttrField(
+                *this, regTmp1, stackPtr,
+                offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr),
+                offsetof(dlp_gemm_post_op_attr, is_last_k));
             test(regTmp1, regTmp1);
             je(label_storey, T_NEAR);
 

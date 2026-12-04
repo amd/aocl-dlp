@@ -158,7 +158,9 @@ kernelOpsGeneratorX86<KType>::generateKernelOps(
         jit->mov(regcsC,
                   jit->ptr[postOpsArgWrapperPtrReg
                            + offsetof(dlp::kernels::gemvM1Params, csY)]);
-        jit->lea(regkernelOpsAttr,
+        // kernelOpsAttr is a pointer member: load its value (address of the
+        // attr struct), do not take the address of the member itself.
+        jit->mov(regkernelOpsAttr,
                   jit->ptr[postOpsArgWrapperPtrReg
                            + offsetof(dlp::kernels::gemvM1Params, kernelOpsAttr)]);
     } else if (algoType == jitAlgoType::gemv_n1) {
@@ -168,7 +170,7 @@ kernelOpsGeneratorX86<KType>::generateKernelOps(
         jit->mov(regcsC,
                   jit->ptr[postOpsArgWrapperPtrReg
                            + offsetof(dlp::kernels::gemvN1Params, csC)]);
-        jit->lea(regkernelOpsAttr,
+        jit->mov(regkernelOpsAttr,
                   jit->ptr[postOpsArgWrapperPtrReg
                            + offsetof(dlp::kernels::gemvN1Params, kernelOpsAttr)]);
     } else {
@@ -179,7 +181,7 @@ kernelOpsGeneratorX86<KType>::generateKernelOps(
         jit->mov(regcsC,
                   jit->ptr[postOpsArgWrapperPtrReg
                            + offsetof(dlp::kernels::gemmParams, csC)]);
-        jit->lea(regkernelOpsAttr,
+        jit->mov(regkernelOpsAttr,
                   jit->ptr[postOpsArgWrapperPtrReg
                            + offsetof(dlp::kernels::gemmParams, kernelOpsAttr)]);
     }
