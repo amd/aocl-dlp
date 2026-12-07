@@ -1295,6 +1295,14 @@ TEST(UnreorderBlockParams, U8S8S32OS32Reference)
         variable_block_params(), 4, 16);
 }
 
+TEST(UnreorderBlockParams, S8S8S32OS32SymQuantReference)
+{
+    round_trip_block_params<int8_t>(
+        "s8s8s32os32", aocl_get_reorder_buf_size_s8s8s32os32_sym_quant,
+        aocl_reorder_s8s8s32os32_sym_quant,
+        aocl_unreorder_s8s8s32os32_sym_quant, variable_block_params(), 4, 16);
+}
+
 // f32 has k_factor 1, so no panel pads its k extent and KC is free to divide
 // nothing at all. The odd values here are legal only for this dtype, and they
 // are the strongest available check that the pc loop carries no assumption

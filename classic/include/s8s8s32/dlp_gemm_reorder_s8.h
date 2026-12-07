@@ -39,11 +39,11 @@ dlp_reorderb_s8s8s32o32(dlp_gemm_obj_t*  b,
                         dlp_gemm_cntx_t* lcntx);
 
 void
-dlp_reorderb_nr64_s8s8s32o32_sym_quant(dlp_gemm_obj_t*  b,
-                                       dlp_gemm_obj_t*  b_reorder,
-                                       dlp_rntm_t*      rntm,
-                                       dlp_gemm_cntx_t* lcntx,
-                                       md_t             group_size);
+dlp_reorderb_s8s8s32o32_sym_quant(dlp_gemm_obj_t*  b,
+                                  dlp_gemm_obj_t*  b_reorder,
+                                  dlp_rntm_t*      rntm,
+                                  dlp_gemm_cntx_t* lcntx,
+                                  md_t             group_size);
 
 // Reorder worker for the s8s4 symmetric-quantized GEMM. The input matrix B is
 // a signed 4-bit (nibble-packed) weight matrix; the reordered output is a

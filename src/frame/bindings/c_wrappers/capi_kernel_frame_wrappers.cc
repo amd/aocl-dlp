@@ -301,6 +301,8 @@ dlp_upd_pack_strides(kernel_datatype_t k_dtype, dlp_gemm_cntx_t* cntx)
         case kernelDatatype::s8s8s32of32:
         case kernelDatatype::s8s8s32of16:
         case kernelDatatype::s8s8s32os32:
+        case kernelDatatype::s8s8s32of32_sym_quant:
+        case kernelDatatype::s8s8s32obf16_sym_quant:
             elems_per_step = 4;
             packb_cs       = cache_line_size / (md_t)sizeof(int8_t);
             break;
@@ -582,6 +584,7 @@ dlp_init_and_get_packb_kernel_hndl(kernel_datatype_t k_dtype,
     // requires MC % MR -- and a pack-B init has no business rewriting the
     // blocking parameters.
     cntx->blksz_set_mask |= DLP_BLKSZ_SET_NR;
+
     // Always round NC to multiples of panel_dim (NR) for PackB kernel.
     cntx->blksz.NC =
         ((cntx->blksz.NC + packKI.panel_dim - 1) / packKI.panel_dim)
@@ -725,29 +728,32 @@ dlp_execute_kernel(dlp_kernel_hndl_t*     kernel_hndl,
 }
 
 DLP_ALWAYS_INLINE static quantKernelInfo
-dlp_get_gemm_quant_kernelInfo_by_dtype(kernelDatatype          kDType,
-                                       md_t                    m,
-                                       md_t                    n,
-                                       md_t                    k,
-                                       md_t                    rs_a,
-                                       md_t                    cs_a,
-                                       md_t                    rs_b,
-                                       md_t                    cs_b,
-                                       md_t                    rs_c,
-                                       md_t                    cs_c,
-                                       void*                   alpha,
-                                       void*                   beta,
-                                       AOCL_DLP_MEMORY_TAG     mtag_a,
-                                       AOCL_DLP_MEMORY_TAG     mtag_b,
-                                       dlp_gemm_post_op*       metadata,
-                                       dlp_quant_op_t*         a_quant_op,
-                                       dlp_quant_op_t*         b_quant_op,
-                                       md_t                    mr_hint,
-                                       md_t                    nr_hint,
-                                       md_t                    mc_hint,
-                                       md_t                    kc_hint,
-                                       md_t                    c_downscale,
-                                       dlp_gemm_thread_info_t* thread_info)
+dlp_get_gemm_quant_kernelInfo_by_dtype(
+    kernelDatatype                 kDType,
+    md_t                           m,
+    md_t                           n,
+    md_t                           k,
+    md_t                           rs_a,
+    md_t                           cs_a,
+    md_t                           rs_b,
+    md_t                           cs_b,
+    md_t                           rs_c,
+    md_t                           cs_c,
+    void*                          alpha,
+    void*                          beta,
+    AOCL_DLP_MEMORY_TAG            mtag_a,
+    AOCL_DLP_MEMORY_TAG            mtag_b,
+    dlp_gemm_post_op*              metadata,
+    dlp_quant_op_t*                a_quant_op,
+    dlp_quant_op_t*                b_quant_op,
+    md_t                           mr_hint,
+    md_t                           nr_hint,
+    md_t                           mc_hint,
+    md_t                           kc_hint,
+    md_t                           c_downscale,
+    dlp_gemm_thread_info_t*        thread_info,
+    const dlp_gemm_kernel_hints_t* gemm_hints,
+    md_t                           blksz_set_mask)
 {
     if ((kDType == kernelDatatype::s8s8s32of32_sym_quant)
         || (kDType == kernelDatatype::s8s8s32obf16_sym_quant)) {
@@ -756,7 +762,8 @@ dlp_get_gemm_quant_kernelInfo_by_dtype(kernelDatatype          kDType,
                 dlp::de::gemmQuantS8DEBackend>(
                 m, n, k, rs_a, cs_a, rs_b, cs_b, rs_c, cs_c, alpha, beta,
                 mtag_a, mtag_b, metadata, a_quant_op, b_quant_op, mr_hint,
-                nr_hint, mc_hint, kc_hint, c_downscale, thread_info, kDType);
+                nr_hint, mc_hint, kc_hint, c_downscale, thread_info, gemm_hints,
+                blksz_set_mask, kDType);
     } else if ((kDType == kernelDatatype::s8s4s32of32_sym_quant)
                || (kDType == kernelDatatype::s8s4s32obf16_sym_quant)) {
         return dlp::de::decisionEngineInstance()
@@ -764,7 +771,8 @@ dlp_get_gemm_quant_kernelInfo_by_dtype(kernelDatatype          kDType,
                 dlp::de::gemmQuantS8S4DEBackend>(
                 m, n, k, rs_a, cs_a, rs_b, cs_b, rs_c, cs_c, alpha, beta,
                 mtag_a, mtag_b, metadata, a_quant_op, b_quant_op, mr_hint,
-                nr_hint, mc_hint, kc_hint, c_downscale, thread_info, kDType);
+                nr_hint, mc_hint, kc_hint, c_downscale, thread_info, gemm_hints,
+                blksz_set_mask, kDType);
     } else if ((kDType == kernelDatatype::bf16s4f32of32)
                || (kDType == kernelDatatype::bf16s4f32obf16)
                || (kDType == kernelDatatype::bf16u4f32of32)
@@ -774,7 +782,8 @@ dlp_get_gemm_quant_kernelInfo_by_dtype(kernelDatatype          kDType,
                 dlp::de::gemmQuantBf16WoqDEBackend>(
                 m, n, k, rs_a, cs_a, rs_b, cs_b, rs_c, cs_c, alpha, beta,
                 mtag_a, mtag_b, metadata, a_quant_op, b_quant_op, mr_hint,
-                nr_hint, mc_hint, kc_hint, c_downscale, thread_info, kDType);
+                nr_hint, mc_hint, kc_hint, c_downscale, thread_info, gemm_hints,
+                blksz_set_mask, kDType);
     } else {
         return dlp::kernel_frame::quantKernelInfo();
     }
@@ -862,16 +871,26 @@ dlp_init_and_get_gemm_quant_kernel_hndl(kernel_datatype_t     k_dtype,
             kDType, m, n, k, rs_a, cs_a, rs_b, cs_b, rs_c, cs_c, alpha, beta,
             mtag_a, mtag_b, metadata, a_quant_op, b_quant_op, cntx->blksz.MR,
             cntx->blksz.NR, cntx->blksz.MC, cntx->blksz.KC, c_downscale,
-            &cntx->thread_info);
+            &cntx->thread_info, &cntx->gemm_kernel_hints, cntx->blksz_set_mask);
 
     if ((qKI.base.mr <= 0) || (qKI.base.nr <= 0)) {
         cntx->dlp_quant_kernel_hndl.kernel_base = nullptr;
         return;
     }
 
-    cntx->dlp_quant_kernel_hndl.mr     = qKI.base.mr;
-    cntx->dlp_quant_kernel_hndl.nr     = qKI.base.nr;
-    cntx->dlp_quant_kernel_hndl.kDtype = k_dtype;
+    // Reflect DE parameters in the context by propagating the DE-derived MR/NR
+    // and cache blocking parameters (MC/NC/KC) into cntx->blksz.
+    cntx->blksz.MR = cntx->dlp_quant_kernel_hndl.mr = qKI.base.mr;
+    cntx->blksz.NR = cntx->dlp_quant_kernel_hndl.nr = qKI.base.nr;
+    cntx->blksz.KC                                  = qKI.base.kc;
+    cntx->dlp_quant_kernel_hndl.kDtype              = k_dtype;
+
+    // The tile is settled for the rest of this call, so record it the same way
+    // an application-authored tile is recorded. That is what a pack-B init
+    // later in this call reads to know the width is not its to choose, without
+    // either side having to know which of them runs first. The context is a
+    // per-call copy, so this does not reach the next call.
+    cntx->blksz_set_mask |= DLP_BLKSZ_SET_MR | DLP_BLKSZ_SET_NR;
 
     // Expose the DE-selected B representation to the C frame. The mode is
     // already part of qKI and therefore of the kernel-cache identity.
@@ -889,16 +908,14 @@ dlp_init_and_get_gemm_quant_kernel_hndl(kernel_datatype_t     k_dtype,
     cntx->blksz.MR = qKI.base.mr;
     cntx->blksz.NR = qKI.base.nr;
 
-    cntx->blksz.KC                     = qKI.base.kc;
-    cntx->blksz.MC                     = ((cntx->blksz.MC % qKI.base.mr) == 0)
-                                             ? cntx->blksz.MC
-                                             : (((cntx->blksz.MC + qKI.base.mr - 1) / qKI.base.mr)
+    cntx->blksz.MC = ((cntx->blksz.MC % qKI.base.mr) == 0)
+                         ? cntx->blksz.MC
+                         : (((cntx->blksz.MC + qKI.base.mr - 1) / qKI.base.mr)
                             * qKI.base.mr);
-    cntx->blksz.NC                     = ((cntx->blksz.NC % qKI.base.nr) == 0)
-                                             ? cntx->blksz.NC
-                                             : (((cntx->blksz.NC + qKI.base.nr - 1) / qKI.base.nr)
+    cntx->blksz.NC = ((cntx->blksz.NC % qKI.base.nr) == 0)
+                         ? cntx->blksz.NC
+                         : (((cntx->blksz.NC + qKI.base.nr - 1) / qKI.base.nr)
                             * qKI.base.nr);
-    cntx->dlp_quant_kernel_hndl.kDtype = k_dtype;
 
     auto kernPtr = dlpKernelRegisterInstance().getGemmQuantKernel(&qKI, kDType);
     if (!kernPtr) {

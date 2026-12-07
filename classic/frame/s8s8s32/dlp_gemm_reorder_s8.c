@@ -130,11 +130,11 @@ dlp_reorderb_s8s8s32o32(dlp_gemm_obj_t*  b,
 }
 
 void
-dlp_reorderb_nr64_s8s8s32o32_sym_quant(dlp_gemm_obj_t*  b,
-                                       dlp_gemm_obj_t*  b_reorder,
-                                       dlp_rntm_t*      rntm,
-                                       dlp_gemm_cntx_t* lcntx,
-                                       md_t             group_size)
+dlp_reorderb_s8s8s32o32_sym_quant(dlp_gemm_obj_t*  b,
+                                  dlp_gemm_obj_t*  b_reorder,
+                                  dlp_rntm_t*      rntm,
+                                  dlp_gemm_cntx_t* lcntx,
+                                  md_t             group_size)
 {
 
     md_t NC = lcntx->blksz.NC;
@@ -154,14 +154,14 @@ dlp_reorderb_nr64_s8s8s32o32_sym_quant(dlp_gemm_obj_t*  b,
     //
     // NOTE: reorder and GEMM are separate API calls with no channel to hand a
     // chosen KC across, so each side recomputes the SAME adjusted KC here. This
-    // is safe only because it is a pure function of (base KC, group_size): base
-    // KC is the static S8S8S32OS32 block-size table value (identical for a
-    // given arch/config -- already a precondition for reusing reordered B) and
-    // group_size comes from the same metadata. If a runtime KC override is ever
-    // enabled (dlp_gemm_upd_cntx_with_metadata() is currently a no-op), it MUST
-    // be applied to blksz.KC BEFORE this rounding on BOTH sides, or the reorder
-    // and GEMM panel boundaries diverge.
-    // Single group keeps the table KC. The column-sum slots below are one
+    // is safe only because it is a pure function of (base KC, group_size). The
+    // base KC is metadata block_params.KC, else the S8S8S32OS32 table value,
+    // applied by dlp_gemm_upd_cntx_with_metadata() before this rounding. The
+    // reorder size query and the GEMM 5-loop start from the same base, so the
+    // caller must pass the same block_params.KC to the size query, the Reorder
+    // and every GEMM over the buffer, or the panel boundaries and column-sum
+    // slots diverge.
+    // Single group keeps the base KC. The column-sum slots below are one
     // vector per panel in that case; multi-group still aligns.
     if (group_size != b->length) {
         KC = dlp_gemm_align_kc_to_group(KC, group_size);
@@ -241,6 +241,21 @@ dlp_reorderb_nr64_s8s8s32o32_sym_quant(dlp_gemm_obj_t*  b,
                      + (jc_cur_loop * k_updated) + (n_sub_updated * pc)
                      + (jc_cur_loop_rem * kc0_updated));
 
+                // Fast path for a single group that spans the whole KC panel.
+                if (group_size == k) {
+                    if (lcntx->dlp_pack_kernel_hndl.pack_b_hndl.kernel_base
+                        != NULL) {
+                        dlp_execute_packb_kernel(
+                            lcntx->dlp_pack_kernel_hndl.pack_b_hndl,
+                            (void*)(((int8_t*)b->storage.aligned_buffer)
+                                    + (rs_b * pc) + (jc * cs_b)),
+                            (void*)b_dst_pc, nc0, kc0, rs_b, cs_b,
+                            &rs_b_reorder, &cs_b_reorder,
+                            pack_b_column_sum + ((pc / KC) * n_updated) + jc);
+                        continue;
+                    }
+                }
+
                 // packing kernels are designed in such a way assuming that
                 // entire KCxNC block is packed at once and strides are set
                 // based on KC value. In current scenario, we call kernel with
@@ -276,12 +291,14 @@ dlp_reorderb_nr64_s8s8s32o32_sym_quant(dlp_gemm_obj_t*  b,
                                             pc + kc0 - 1);
                                 md_t kg0 = k_end - k_start + 1;
 
-                                ((packb_s32_s8)lcntx->packb_fun_ptr)(
-                                    b_dst_jr + (k_start - pc) * nr0_updated,
-                                    b_sum_ptr + (group * n_updated),
-                                    b_src_ptr + (rs_b * k_start), rs_b, cs_b,
-                                    nr_mult_16, kg0, &rs_b_reorder,
-                                    &cs_b_reorder);
+                                dlp_execute_packb_kernel(
+                                    lcntx->dlp_pack_kernel_hndl.pack_b_hndl,
+                                    (void*)(b_src_ptr + (rs_b * k_start)),
+                                    (void*)(b_dst_jr
+                                            + (k_start - pc) * nr0_updated),
+                                    nr_mult_16, kg0, rs_b, cs_b, &rs_b_reorder,
+                                    &cs_b_reorder,
+                                    b_sum_ptr + (group * n_updated));
                             }
                             b_dst_jr += nr_mult_16 * kc0_updated;
                             b_sum_ptr += nr_mult_16;
@@ -299,11 +316,14 @@ dlp_reorderb_nr64_s8s8s32o32_sym_quant(dlp_gemm_obj_t*  b,
                                             pc + kc0 - 1);
                                 md_t kg0 = k_end - k_start + 1;
 
-                                ((packb_s32_s8)lcntx->packb_fun_ptr)(
-                                    b_dst_jr + (k_start - pc) * nr0_updated,
-                                    b_sum_ptr + (group * n_updated),
-                                    b_src_ptr + (rs_b * k_start), rs_b, cs_b,
-                                    nr0_rem, kg0, &rs_b_reorder, &cs_b_reorder);
+                                dlp_execute_packb_kernel(
+                                    lcntx->dlp_pack_kernel_hndl.pack_b_hndl,
+                                    (void*)(b_src_ptr + (rs_b * k_start)),
+                                    (void*)(b_dst_jr
+                                            + (k_start - pc) * nr0_updated),
+                                    nr0_rem, kg0, rs_b, cs_b, &rs_b_reorder,
+                                    &cs_b_reorder,
+                                    b_sum_ptr + (group * n_updated));
                             }
                         }
                         // no fringe after this point
@@ -319,11 +339,12 @@ dlp_reorderb_nr64_s8s8s32o32_sym_quant(dlp_gemm_obj_t*  b,
                                                pc + kc0 - 1);
                         md_t kg0     = k_end - k_start + 1;
 
-                        ((packb_s32_s8)lcntx->packb_fun_ptr)(
-                            b_dst_jr + (k_start - pc) * nr0_updated,
-                            b_sum_ptr + (group * n_updated),
-                            b_src_ptr + (rs_b * k_start), rs_b, cs_b, NR, kg0,
-                            &rs_b_reorder, &cs_b_reorder);
+                        dlp_execute_packb_kernel(
+                            lcntx->dlp_pack_kernel_hndl.pack_b_hndl,
+                            (void*)(b_src_ptr + (rs_b * k_start)),
+                            (void*)(b_dst_jr + (k_start - pc) * nr0_updated),
+                            NR, kg0, rs_b, cs_b, &rs_b_reorder, &cs_b_reorder,
+                            b_sum_ptr + (group * n_updated));
                     }
                 }
             }

@@ -377,8 +377,8 @@ dlp_reorderb_nr64_s8s4s32o32(dlp_gemm_obj_t*  b,
     dlp_gemm_obj_t b_reorder_tmp         = *b_reorder;
     b_reorder_tmp.storage.aligned_buffer = s8_reorder;
 
-    dlp_reorderb_nr64_s8s8s32o32_sym_quant(&b_tmp, &b_reorder_tmp, rntm, lcntx,
-                                           group_size);
+    dlp_reorderb_s8s8s32o32_sym_quant(&b_tmp, &b_reorder_tmp, rntm, lcntx,
+                                      group_size);
 
     // 3) Compress packed s8 weights 2:1 -> nibbles, then copy colsums.
     uint8_t* dst                  = (uint8_t*)b_reorder->storage.aligned_buffer;

@@ -158,7 +158,7 @@ class iDEBackend : public optimizer::gemmOptimizer
     }
 };
 
-class iQuantDEBackend : public thread_partition::gemmThreadPartitioner
+class iQuantDEBackend : public optimizer::gemmOptimizer
 {
   public:
     virtual ~iQuantDEBackend() = default;
@@ -187,7 +187,9 @@ class iQuantDEBackend : public thread_partition::gemmThreadPartitioner
         md_t                              mc_hint,
         md_t                              kc_hint,
         md_t                              c_downscale,
-        dlp_gemm_thread_info_t*           thread_info) = 0;
+        dlp_gemm_thread_info_t*           thread_info,
+        const dlp_gemm_kernel_hints_t*    gemm_hints,
+        md_t                              blksz_set_mask) = 0;
 
     virtual dlp::kernel_frame::quantKernelInfo
     getGemvQuantKernelInfoForInputFastPath(
@@ -213,7 +215,9 @@ class iQuantDEBackend : public thread_partition::gemmThreadPartitioner
         md_t                              mc_hint,
         md_t                              kc_hint,
         md_t                              c_downscale,
-        dlp_gemm_thread_info_t*           thread_info) = 0;
+        dlp_gemm_thread_info_t*           thread_info,
+        const dlp_gemm_kernel_hints_t*    gemm_hints,
+        md_t                              blksz_set_mask) = 0;
 };
 
 class gemmF32DEBackend final : public iDEBackend
@@ -1858,6 +1862,15 @@ class quantS8FamilyDEBackendBase : public iQuantDEBackend
     bool                                isAvx512Vnni;
     kernel_frame::kernelInstrPreference eKernelInstPref;
     bool                                canGenerateKernelInfo;
+    bool                                isAnalyticalShapeModelArch = false;
+
+    DLP_ALWAYS_INLINE bool canUseAnalyticalShapeModel(
+        const shape_model::gemmShapeModelInput& in) const
+    {
+        return isAnalyticalShapeModelArch && in.b_reordered
+               && gemmShapeModelUtils::isEligible(in) && (in.m > 1)
+               && (in.n > 1);
+    }
 
     // Keep this faithful to dlp_gemm_s32o32_get_threading(): after the shared
     // seed partition, INT8 only applies the panel-work rebalance.
@@ -1961,34 +1974,75 @@ class gemmQuantS8DEBackend : public quantS8FamilyDEBackendBase
     gemmQuantS8DEBackend& operator=(const gemmQuantS8DEBackend&) = delete;
     gemmQuantS8DEBackend& operator=(gemmQuantS8DEBackend&&)      = delete;
 
+    DLP_ALWAYS_INLINE shape_model::gemmShapeModelResult proposeShape(
+        const shape_model::gemmShapeModelInput& in) const override final
+    {
+        return sweepCandidates(in, gemmS8DEBackend::candidateTiles);
+    }
+
+    DLP_ALWAYS_INLINE shape_model::gemmShapeModelResult resolveGemmShape(
+        const shape_model::gemmShapeModelInput& in) const override final
+    {
+        return canUseAnalyticalShapeModel(in)
+                   ? gemmQuantS8DEBackend::proposeShape(in)
+                   : gemmQuantS8DEBackend::baselineShape(in);
+    }
+
+    DLP_ALWAYS_INLINE md_t
+    reorderedPanelNR(md_t                           n,
+                     md_t                           k,
+                     md_t                           mr_hint,
+                     md_t                           nr_hint,
+                     md_t                           blksz_set_mask,
+                     const dlp_gemm_kernel_hints_t* gemm_hints) const
+    {
+        const shape_model::gemmShapeModelInput in = shape_model::makeModelInput(
+            /*m=*/0, n, k, mr_hint, nr_hint, blksz_set_mask,
+            (gemm_hints != nullptr) ? gemm_hints->m_hint : 0,
+            (gemm_hints != nullptr) ? gemm_hints->nt_hint : 0,
+            /*num_threads=*/0, /*ic_ways=*/0, /*jc_ways=*/0,
+            /*b_reordered=*/true);
+
+        return canUseAnalyticalShapeModel(in) ? proposeShape(in).nr : in.nr;
+    }
+
     DLP_ALWAYS_INLINE
     dlp::kernel_frame::quantKernelInfo getGemmQuantKernelInfoForInputFastPath(
-        dlp::kernel_frame::kernelDatatype        k_dtype,
-        [[maybe_unused]] md_t                    m,
-        [[maybe_unused]] md_t                    n,
-        md_t                                     k,
-        [[maybe_unused]] md_t                    rs_a,
-        [[maybe_unused]] md_t                    cs_a,
-        [[maybe_unused]] md_t                    rs_b,
-        [[maybe_unused]] md_t                    cs_b,
-        md_t                                     rs_c,
-        md_t                                     cs_c,
-        void*                                    alpha,
-        void*                                    beta,
-        AOCL_DLP_MEMORY_TAG                      mtag_a,
-        AOCL_DLP_MEMORY_TAG                      mtag_b,
-        dlp_gemm_post_op*                        metadata,
-        dlp_quant_op_t*                          a_quant_op,
-        dlp_quant_op_t*                          b_quant_op,
-        md_t                                     mr_hint,
-        md_t                                     nr_hint,
-        [[maybe_unused]] md_t                    mc_hint,
-        md_t                                     kc_hint,
-        md_t                                     c_downscale,
-        [[maybe_unused]] dlp_gemm_thread_info_t* thread_info) override final
+        dlp::kernel_frame::kernelDatatype k_dtype,
+        md_t                              m,
+        md_t                              n,
+        md_t                              k,
+        [[maybe_unused]] md_t             rs_a,
+        [[maybe_unused]] md_t             cs_a,
+        [[maybe_unused]] md_t             rs_b,
+        [[maybe_unused]] md_t             cs_b,
+        md_t                              rs_c,
+        md_t                              cs_c,
+        void*                             alpha,
+        void*                             beta,
+        AOCL_DLP_MEMORY_TAG               mtag_a,
+        AOCL_DLP_MEMORY_TAG               mtag_b,
+        dlp_gemm_post_op*                 metadata,
+        dlp_quant_op_t*                   a_quant_op,
+        dlp_quant_op_t*                   b_quant_op,
+        md_t                              mr_hint,
+        md_t                              nr_hint,
+        [[maybe_unused]] md_t             mc_hint,
+        md_t                              kc_hint,
+        md_t                              c_downscale,
+        dlp_gemm_thread_info_t*           thread_info,
+        const dlp_gemm_kernel_hints_t*    gemm_hints,
+        md_t                              blksz_set_mask) override final
     {
         if (!canGenerateKernelInfo || (a_quant_op == nullptr)
             || (b_quant_op == nullptr)) {
+            return INVALID_GEMM_QUANT_KERNEL_INFO;
+        }
+
+        if ((mr_hint <= 1) || (nr_hint <= 1)) {
+            // Invalid MR/NR hints for GEMM, these hints should only be used
+            // in GEMV path. The generators are hard set to only generate
+            // GEMV kernels for MR/NR <= 1.
             return INVALID_GEMM_QUANT_KERNEL_INFO;
         }
 
@@ -1998,13 +2052,38 @@ class gemmQuantS8DEBackend : public quantS8FamilyDEBackendBase
             gemmDEBackendUtils::getScalingTypes<int32_t>(alpha, beta, k,
                                                          kc_hint);
 
-        md_t           mr              = mr_hint;
-        md_t           nr              = nr_hint;
         constexpr md_t kUnroll2MinK    = 256;
         md_t           k_unroll        = (k >= kUnroll2MinK) ? 2 : 1;
         md_t           kc              = kc_hint;
         md_t           prefetch_c_dist = 0;
         bool           anyKOpsOrder    = false;
+
+        static constexpr dlp_gemm_thread_info_t noThreadInfo{};
+        const dlp_gemm_thread_info_t&           threads =
+            (thread_info != nullptr) ? *thread_info : noThreadInfo;
+
+        const md_t m_hint  = (gemm_hints != nullptr) ? gemm_hints->m_hint : 0;
+        const md_t nt_hint = (gemm_hints != nullptr) ? gemm_hints->nt_hint : 0;
+        const bool b_reordered = (mtag_b == AOCL_DLP_MEMORY_TAG::REORDERED);
+
+        const shape_model::gemmShapeModelInput in = shape_model::makeModelInput(
+            m, n, k, mr_hint, nr_hint, blksz_set_mask, m_hint, nt_hint,
+            threads.num_threads, threads.ic_ways, threads.jc_ways, b_reordered);
+        const shape_model::gemmShapeModelResult shape =
+            gemmQuantS8DEBackend::resolveGemmShape(in);
+
+        md_t mr = shape.mr;
+        md_t nr = shape.nr;
+
+        const bool publishSplit = canUseAnalyticalShapeModel(in)
+                                  && (threads.ic_ways <= 0)
+                                  && (threads.jc_ways <= 0);
+
+        if ((thread_info != nullptr) && publishSplit) {
+            thread_info->num_threads = shape.num_threads;
+            thread_info->ic_ways     = shape.ic_ways;
+            thread_info->jc_ways     = shape.jc_ways;
+        }
 
         // Invalid ISA, disable JIT kernel generation.
         auto kInstPref = resolveInstrPref();
@@ -2043,7 +2122,9 @@ class gemmQuantS8DEBackend : public quantS8FamilyDEBackendBase
         [[maybe_unused]] md_t                    mc_hint,
         md_t                                     kc_hint,
         md_t                                     c_downscale,
-        [[maybe_unused]] dlp_gemm_thread_info_t* thread_info) override final
+        [[maybe_unused]] dlp_gemm_thread_info_t* thread_info,
+        const dlp_gemm_kernel_hints_t*           gemm_hints,
+        md_t                                     blksz_set_mask) override final
     {
         if (!canGenerateKernelInfo || (a_quant_op == nullptr)
             || (b_quant_op == nullptr)) {
@@ -2068,11 +2149,13 @@ class gemmQuantS8DEBackend : public quantS8FamilyDEBackendBase
         } else {
             // m == 1. The M=1 kernel bakes NR and KC into the generated code
             // and owns its own N-tile loop, so both must agree with what the
-            // frame drives that loop with (lcntx->blksz.NR / .KC). Deriving
-            // them from the hints rather than hardcoding keeps that contract
-            // even if the block-size table changes.
+            // frame drives that loop with (lcntx->blksz.NR / .KC). The gate
+            // at an upper level admits only a reordered B, so NR is the width
+            // the reorder packed the panel at, recovered by re-running its
+            // search.
             mr       = 1;
-            nr       = nr_hint;
+            nr       = reorderedPanelNR(n, k, mr_hint, nr_hint, blksz_set_mask,
+                                        gemm_hints);
             k_unroll = 4;
 
             if ((nr <= 0) || ((nr % 16) != 0) || (nr > 64)) {
@@ -2112,29 +2195,31 @@ class gemmQuantS8S4DEBackend final : public quantS8FamilyDEBackendBase
 
     DLP_ALWAYS_INLINE
     dlp::kernel_frame::quantKernelInfo getGemmQuantKernelInfoForInputFastPath(
-        dlp::kernel_frame::kernelDatatype k_dtype,
-        md_t                              m,
-        md_t                              n,
-        md_t                              k,
-        [[maybe_unused]] md_t             rs_a,
-        [[maybe_unused]] md_t             cs_a,
-        [[maybe_unused]] md_t             rs_b,
-        [[maybe_unused]] md_t             cs_b,
-        md_t                              rs_c,
-        md_t                              cs_c,
-        void*                             alpha,
-        void*                             beta,
-        AOCL_DLP_MEMORY_TAG               mtag_a,
-        AOCL_DLP_MEMORY_TAG               mtag_b,
-        dlp_gemm_post_op*                 metadata,
-        dlp_quant_op_t*                   a_quant_op,
-        dlp_quant_op_t*                   b_quant_op,
-        md_t                              mr_hint,
-        md_t                              nr_hint,
-        [[maybe_unused]] md_t             mc_hint,
-        md_t                              kc_hint,
-        md_t                              c_downscale,
-        dlp_gemm_thread_info_t*           thread_info) override final
+        dlp::kernel_frame::kernelDatatype               k_dtype,
+        md_t                                            m,
+        md_t                                            n,
+        md_t                                            k,
+        [[maybe_unused]] md_t                           rs_a,
+        [[maybe_unused]] md_t                           cs_a,
+        [[maybe_unused]] md_t                           rs_b,
+        [[maybe_unused]] md_t                           cs_b,
+        md_t                                            rs_c,
+        md_t                                            cs_c,
+        void*                                           alpha,
+        void*                                           beta,
+        AOCL_DLP_MEMORY_TAG                             mtag_a,
+        AOCL_DLP_MEMORY_TAG                             mtag_b,
+        dlp_gemm_post_op*                               metadata,
+        dlp_quant_op_t*                                 a_quant_op,
+        dlp_quant_op_t*                                 b_quant_op,
+        md_t                                            mr_hint,
+        md_t                                            nr_hint,
+        [[maybe_unused]] md_t                           mc_hint,
+        md_t                                            kc_hint,
+        md_t                                            c_downscale,
+        dlp_gemm_thread_info_t*                         thread_info,
+        [[maybe_unused]] const dlp_gemm_kernel_hints_t* gemm_hints,
+        [[maybe_unused]] md_t blksz_set_mask) override final
     {
         if (!canGenerateKernelInfo || (a_quant_op == nullptr)
             || (b_quant_op == nullptr)) {
@@ -2211,29 +2296,31 @@ class gemmQuantS8S4DEBackend final : public quantS8FamilyDEBackendBase
 
     DLP_ALWAYS_INLINE
     dlp::kernel_frame::quantKernelInfo getGemvQuantKernelInfoForInputFastPath(
-        dlp::kernel_frame::kernelDatatype        k_dtype,
-        [[maybe_unused]] md_t                    m,
-        md_t                                     n,
-        md_t                                     k,
-        [[maybe_unused]] md_t                    rs_a,
-        [[maybe_unused]] md_t                    cs_a,
-        [[maybe_unused]] md_t                    rs_b,
-        [[maybe_unused]] md_t                    cs_b,
-        md_t                                     rs_c,
-        md_t                                     cs_c,
-        void*                                    alpha,
-        void*                                    beta,
-        AOCL_DLP_MEMORY_TAG                      mtag_a,
-        AOCL_DLP_MEMORY_TAG                      mtag_b,
-        dlp_gemm_post_op*                        metadata,
-        dlp_quant_op_t*                          a_quant_op,
-        dlp_quant_op_t*                          b_quant_op,
-        md_t                                     mr_hint,
-        md_t                                     nr_hint,
-        [[maybe_unused]] md_t                    mc_hint,
-        md_t                                     kc_hint,
-        md_t                                     c_downscale,
-        [[maybe_unused]] dlp_gemm_thread_info_t* thread_info) override final
+        dlp::kernel_frame::kernelDatatype               k_dtype,
+        [[maybe_unused]] md_t                           m,
+        md_t                                            n,
+        md_t                                            k,
+        [[maybe_unused]] md_t                           rs_a,
+        [[maybe_unused]] md_t                           cs_a,
+        [[maybe_unused]] md_t                           rs_b,
+        [[maybe_unused]] md_t                           cs_b,
+        md_t                                            rs_c,
+        md_t                                            cs_c,
+        void*                                           alpha,
+        void*                                           beta,
+        AOCL_DLP_MEMORY_TAG                             mtag_a,
+        AOCL_DLP_MEMORY_TAG                             mtag_b,
+        dlp_gemm_post_op*                               metadata,
+        dlp_quant_op_t*                                 a_quant_op,
+        dlp_quant_op_t*                                 b_quant_op,
+        md_t                                            mr_hint,
+        md_t                                            nr_hint,
+        [[maybe_unused]] md_t                           mc_hint,
+        md_t                                            kc_hint,
+        md_t                                            c_downscale,
+        [[maybe_unused]] dlp_gemm_thread_info_t*        thread_info,
+        [[maybe_unused]] const dlp_gemm_kernel_hints_t* gemm_hints,
+        [[maybe_unused]] md_t blksz_set_mask) override final
     {
         if (!canGenerateKernelInfo || (a_quant_op == nullptr)
             || (b_quant_op == nullptr)) {
@@ -2487,29 +2574,31 @@ class gemmQuantBf16WoqDEBackend final : public iQuantDEBackend
 
     DLP_ALWAYS_INLINE
     dlp::kernel_frame::quantKernelInfo getGemmQuantKernelInfoForInputFastPath(
-        dlp::kernel_frame::kernelDatatype k_dtype,
-        md_t                              m,
-        md_t                              n,
-        md_t                              k,
-        [[maybe_unused]] md_t             rs_a,
-        [[maybe_unused]] md_t             cs_a,
-        [[maybe_unused]] md_t             rs_b,
-        [[maybe_unused]] md_t             cs_b,
-        md_t                              rs_c,
-        md_t                              cs_c,
-        void*                             alpha,
-        void*                             beta,
-        AOCL_DLP_MEMORY_TAG               mtag_a,
-        AOCL_DLP_MEMORY_TAG               mtag_b,
-        dlp_gemm_post_op*                 metadata,
-        dlp_quant_op_t*                   a_quant_op,
-        dlp_quant_op_t*                   b_quant_op,
-        md_t                              mr_hint,
-        md_t                              nr_hint,
-        md_t                              mc_hint,
-        md_t                              kc_hint,
-        md_t                              c_downscale,
-        dlp_gemm_thread_info_t*           thread_info) override final
+        dlp::kernel_frame::kernelDatatype               k_dtype,
+        md_t                                            m,
+        md_t                                            n,
+        md_t                                            k,
+        [[maybe_unused]] md_t                           rs_a,
+        [[maybe_unused]] md_t                           cs_a,
+        [[maybe_unused]] md_t                           rs_b,
+        [[maybe_unused]] md_t                           cs_b,
+        md_t                                            rs_c,
+        md_t                                            cs_c,
+        void*                                           alpha,
+        void*                                           beta,
+        AOCL_DLP_MEMORY_TAG                             mtag_a,
+        AOCL_DLP_MEMORY_TAG                             mtag_b,
+        dlp_gemm_post_op*                               metadata,
+        dlp_quant_op_t*                                 a_quant_op,
+        dlp_quant_op_t*                                 b_quant_op,
+        md_t                                            mr_hint,
+        md_t                                            nr_hint,
+        md_t                                            mc_hint,
+        md_t                                            kc_hint,
+        md_t                                            c_downscale,
+        dlp_gemm_thread_info_t*                         thread_info,
+        [[maybe_unused]] const dlp_gemm_kernel_hints_t* gemm_hints,
+        [[maybe_unused]] md_t blksz_set_mask) override final
     {
         if (!canGenerateKernelInfo || (b_quant_op == nullptr)) {
             return INVALID_GEMM_QUANT_KERNEL_INFO;
@@ -2553,29 +2642,31 @@ class gemmQuantBf16WoqDEBackend final : public iQuantDEBackend
 
     DLP_ALWAYS_INLINE
     dlp::kernel_frame::quantKernelInfo getGemvQuantKernelInfoForInputFastPath(
-        dlp::kernel_frame::kernelDatatype k_dtype,
-        md_t                              m,
-        md_t                              n,
-        md_t                              k,
-        md_t                              rs_a,
-        [[maybe_unused]] md_t             cs_a,
-        [[maybe_unused]] md_t             rs_b,
-        [[maybe_unused]] md_t             cs_b,
-        md_t                              rs_c,
-        md_t                              cs_c,
-        void*                             alpha,
-        void*                             beta,
-        AOCL_DLP_MEMORY_TAG               mtag_a,
-        AOCL_DLP_MEMORY_TAG               mtag_b,
-        dlp_gemm_post_op*                 metadata,
-        dlp_quant_op_t*                   a_quant_op,
-        dlp_quant_op_t*                   b_quant_op,
-        md_t                              mr_hint,
-        md_t                              nr_hint,
-        md_t                              mc_hint,
-        md_t                              kc_hint,
-        md_t                              c_downscale,
-        dlp_gemm_thread_info_t*           thread_info) override final
+        dlp::kernel_frame::kernelDatatype               k_dtype,
+        md_t                                            m,
+        md_t                                            n,
+        md_t                                            k,
+        md_t                                            rs_a,
+        [[maybe_unused]] md_t                           cs_a,
+        [[maybe_unused]] md_t                           rs_b,
+        [[maybe_unused]] md_t                           cs_b,
+        md_t                                            rs_c,
+        md_t                                            cs_c,
+        void*                                           alpha,
+        void*                                           beta,
+        AOCL_DLP_MEMORY_TAG                             mtag_a,
+        AOCL_DLP_MEMORY_TAG                             mtag_b,
+        dlp_gemm_post_op*                               metadata,
+        dlp_quant_op_t*                                 a_quant_op,
+        dlp_quant_op_t*                                 b_quant_op,
+        md_t                                            mr_hint,
+        md_t                                            nr_hint,
+        md_t                                            mc_hint,
+        md_t                                            kc_hint,
+        md_t                                            c_downscale,
+        dlp_gemm_thread_info_t*                         thread_info,
+        [[maybe_unused]] const dlp_gemm_kernel_hints_t* gemm_hints,
+        [[maybe_unused]] md_t blksz_set_mask) override final
     {
         if (!canGenerateKernelInfo || (b_quant_op == nullptr)) {
             return INVALID_GEMM_QUANT_KERNEL_INFO;

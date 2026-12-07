@@ -435,29 +435,32 @@ class decisionEngine
     // Quant fast path (routine gemm_quant)
     template<typename T>
     DLP_ALWAYS_INLINE dlp::kernel_frame::quantKernelInfo
-                      getGemmQuantKernelInfoForInputFastPath(md_t                    m,
-                                                             md_t                    n,
-                                                             md_t                    k,
-                                                             md_t                    rs_a,
-                                                             md_t                    cs_a,
-                                                             md_t                    rs_b,
-                                                             md_t                    cs_b,
-                                                             md_t                    rs_c,
-                                                             md_t                    cs_c,
-                                                             void*                   alpha,
-                                                             void*                   beta,
-                                                             AOCL_DLP_MEMORY_TAG     mtag_a,
-                                                             AOCL_DLP_MEMORY_TAG     mtag_b,
-                                                             dlp_gemm_post_op*       metadata,
-                                                             dlp_quant_op_t*         a_quant_op,
-                                                             dlp_quant_op_t*         b_quant_op,
-                                                             md_t                    mr_hint,
-                                                             md_t                    nr_hint,
-                                                             md_t                    mc_hint,
-                                                             md_t                    kc_hint,
-                                                             md_t                    c_downscale,
-                                                             dlp_gemm_thread_info_t* thread_info,
-                                                             dlp::kernel_frame::kernelDatatype dt)
+                      getGemmQuantKernelInfoForInputFastPath(
+                          md_t                              m,
+                          md_t                              n,
+                          md_t                              k,
+                          md_t                              rs_a,
+                          md_t                              cs_a,
+                          md_t                              rs_b,
+                          md_t                              cs_b,
+                          md_t                              rs_c,
+                          md_t                              cs_c,
+                          void*                             alpha,
+                          void*                             beta,
+                          AOCL_DLP_MEMORY_TAG               mtag_a,
+                          AOCL_DLP_MEMORY_TAG               mtag_b,
+                          dlp_gemm_post_op*                 metadata,
+                          dlp_quant_op_t*                   a_quant_op,
+                          dlp_quant_op_t*                   b_quant_op,
+                          md_t                              mr_hint,
+                          md_t                              nr_hint,
+                          md_t                              mc_hint,
+                          md_t                              kc_hint,
+                          md_t                              c_downscale,
+                          dlp_gemm_thread_info_t*           thread_info,
+                          const dlp_gemm_kernel_hints_t*    gemm_hints,
+                          md_t                              blksz_set_mask,
+                          dlp::kernel_frame::kernelDatatype dt)
     {
         auto kTypeIdx = utils::getUnderlyingValueOfEnum(
             dlp::kernel_frame::kernelRoutineType::gemm_quant);
@@ -472,7 +475,7 @@ class decisionEngine
                         dt, m, n, k, rs_a, cs_a, rs_b, cs_b, rs_c, cs_c, alpha,
                         beta, mtag_a, mtag_b, metadata, a_quant_op, b_quant_op,
                         mr_hint, nr_hint, mc_hint, kc_hint, c_downscale,
-                        thread_info);
+                        thread_info, gemm_hints, blksz_set_mask);
 
                 // GEMV kernel has certain preconditions as below:
                 // 1. mtag_b == REORDERED
@@ -494,7 +497,8 @@ class decisionEngine
             return backend->T::getGemmQuantKernelInfoForInputFastPath(
                 dt, m, n, k, rs_a, cs_a, rs_b, cs_b, rs_c, cs_c, alpha, beta,
                 mtag_a, mtag_b, metadata, a_quant_op, b_quant_op, mr_hint,
-                nr_hint, mc_hint, kc_hint, c_downscale, thread_info);
+                nr_hint, mc_hint, kc_hint, c_downscale, thread_info, gemm_hints,
+                blksz_set_mask);
         }
 
         return INVALID_GEMM_QUANT_KERNEL_INFO;

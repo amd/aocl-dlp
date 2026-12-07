@@ -267,19 +267,11 @@ DLP_GEMV2(int8_t, int8_t, int32_t, s8s8s32o32_sym_quant)
                 cs_a_use = 1;
             }
 
-            if (lcntx->dlp_quant_kernel_hndl.kernel_base != NULL) {
-                dlp_execute_gemm_quant_kernel(
-                    &(lcntx->dlp_quant_kernel_hndl), mc0, 1, k, (void*)a_use,
-                    rs_a_use, cs_a_use, 1, (void*)b_use, rs_b_use, cs_b_use, 0,
-                    0, (void*)c_use, rs_c, cs_c, (void*)&alpha, (void*)&beta,
-                    post_op_list, &post_ops_attr, NULL, &quant_op_attr);
-            } else {
-                // Call dlp_gemv_n_one kernel
-                dlp_gemv_n_one_s8s8s32os32_sym_quant(
-                    mc0, k, a_use, rs_a_use, cs_a_use, mtag_a, b_use, rs_b_use,
-                    cs_b_use, mtag_b, c_use, rs_c, cs_c, alpha, beta, MR, KC,
-                    quant_op_attr, post_op_list, &post_ops_attr);
-            }
+            dlp_execute_gemm_quant_kernel(
+                &(lcntx->dlp_quant_kernel_hndl), mc0, 1, k, (void*)a_use,
+                rs_a_use, cs_a_use, 1, (void*)b_use, rs_b_use, cs_b_use, 0, 0,
+                (void*)c_use, rs_c, cs_c, (void*)&alpha, (void*)&beta,
+                post_op_list, &post_ops_attr, NULL, &quant_op_attr);
         }
 
         // Release pack buffers
@@ -369,20 +361,12 @@ DLP_GEMV2(int8_t, int8_t, int32_t, s8s8s32o32_sym_quant)
 
             // As in the n == 1 branch above, only use the cached JIT kernel
             // when it was built for this shape (see the mr/nr note there).
-            if (lcntx->dlp_quant_kernel_hndl.kernel_base != NULL) {
-                dlp_execute_gemm_quant_kernel(
-                    &(lcntx->dlp_quant_kernel_hndl), 1, nc0, k, (void*)a_use,
-                    rs_a_use, cs_a_use, 1, (void*)b_use, rs_b_use, cs_b_use,
-                    n_sub_updated, jc_cur_loop_rem, (void*)c_use, rs_c, cs_c,
-                    (void*)&alpha, (void*)&beta, post_op_list, &post_ops_attr,
-                    NULL, &quant_op_attr);
-            } else {
-                dlp_gemv_m_one_s8s8s32os32_sym_quant(
-                    nc0, k, a_use, rs_a_use, cs_a_use, mtag_a, b_use, rs_b_use,
-                    cs_b_use, mtag_b, c_use, rs_c, cs_c, alpha, beta, NR, KC,
-                    n_sub_updated, jc_cur_loop_rem, quant_op_attr, post_op_list,
-                    &post_ops_attr);
-            }
+            dlp_execute_gemm_quant_kernel(
+                &(lcntx->dlp_quant_kernel_hndl), 1, nc0, k, (void*)a_use,
+                rs_a_use, cs_a_use, 1, (void*)b_use, rs_b_use, cs_b_use,
+                n_sub_updated, jc_cur_loop_rem, (void*)c_use, rs_c, cs_c,
+                (void*)&alpha, (void*)&beta, post_op_list, &post_ops_attr, NULL,
+                &quant_op_attr);
 
             if (mtag_b == REORDERED) {
                 dlp_gemm_adjust_B_panel_reordered_jc(&jc, jc_cur_loop);
@@ -412,17 +396,18 @@ DLP_GEMM_5LOOP_UNIFIED(
     md_t NR = lcntx->blksz.NR;
     md_t MR = lcntx->blksz.MR;
 
-    // Recompute KC from the table. A caller that already grew a single group
-    // to K must not stick: reorder used the table value and wrote one column
-    // sum per panel.
-    md_t table_kc = dlp_gemm_get_global_cntx_obj(S8S8S32OS32)->blksz.KC;
+    // The base KC is block_params.KC, else the table KC: the value the Reorder
+    // starts from too. Re-aligning a KC the API already aligned is a no-op.
+    md_t base_kc = lcntx->blksz.KC;
+    md_t gs_raw  = group_size;
+    md_t gs_eff  = ((gs_raw == 0) || (gs_raw > k)) ? k : gs_raw;
     // n==1 keeps the grown KC: that reorder is the tight single-column
     // layout, and the GEMV gate needs KC divisible by the group. m==1 with
     // a wide B uses the same per-panel sums as the m>1 path, so KC stays
-    // at the table value and the GEMV gate falls through to this 5-loop.
-    md_t KC = ((n == 1) || (group_size != k))
-                  ? dlp_gemm_align_kc_to_group(table_kc, group_size)
-                  : table_kc;
+    // at the base value and the GEMV gate falls through to this 5-loop.
+    md_t KC = ((n == 1) || (gs_eff != k))
+                  ? dlp_gemm_align_kc_to_group(base_kc, gs_eff)
+                  : base_kc;
 
     if (mtag_b == UNPACKED) {
         // Error: can only work with packed B now.
@@ -667,90 +652,120 @@ DLP_GEMM_5LOOP_UNIFIED(
                             }
                         }
                     }
-                    // packing kernels are designed in such a way assuming that
-                    // entire KCxNC block is packed at once and strides are set
-                    // based on KC value. In current scenario, we call kernel
-                    // with blocks of group_size x NC so kernel assumes that KC
-                    // is group_size and strides are set based on group_size. To
-                    // avoid this, we are calling kernel with blocks of
-                    // group_size x NR, so that we can take care of the pointer
-                    // movement across the reorder buffer in the framework
-                    // itself.
-                    for (iter_t jr = 0; jr < nc0_pack; jr += NR) {
-                        md_t nr0 = dlp_min((nc0_pack - jr), NR);
 
-                        int8_t* b_dst_jr =
-                            pack_b_buffer_s8s8s32o32
-                            + ((jc_packb_start + jr) * kc0_updated);
-                        int32_t* b_sum_ptr =
-                            pack_b_column_sum + (jc_packb_start + jr);
-                        int8_t* b_src_jr =
-                            (int8_t*)b + (cs_b * (jc + jc_packb_start + jr));
+                    // Fast path for a single group that spans the whole KC
+                    // panel.
+                    if (group_size == k) {
+                        dlp_execute_packb_kernel(
+                            lcntx->dlp_pack_kernel_hndl.pack_b_hndl,
+                            (void*)(b + (rs_b * pc)
+                                    + (cs_b * (jc + jc_packb_start))),
+                            (void*)(pack_b_buffer_s8s8s32o32
+                                    + (jc_packb_start * kc0_updated)),
+                            nc0_pack, kc0, rs_b, cs_b, &rs_b_use, &cs_b_use,
+                            pack_b_column_sum + jc_packb_start);
+                    } else {
+                        // Packing kernels are designed in such a way assuming
+                        // that entire KCxNC block is packed at once and strides
+                        // are set based on KC value. In current scenario, we
+                        // call kernel with blocks of group_size x NC so kernel
+                        // assumes that KC is group_size and strides are set
+                        // based on group_size. To avoid this, we are calling
+                        // kernel with blocks of group_size x NR, so that we can
+                        // take care of the pointer movement across the reorder
+                        // buffer in the framework itself.
+                        for (iter_t jr = 0; jr < nc0_pack; jr += NR) {
+                            md_t nr0 = dlp_min((nc0_pack - jr), NR);
 
-                        if (nr0 < NR) {
-                            md_t nr_mult_16  = (nr0 / 16) * 16;
-                            md_t nr0_rem     = nr0 % 16;
-                            md_t nr0_updated = nr_mult_16;
+                            int8_t* b_dst_jr =
+                                pack_b_buffer_s8s8s32o32
+                                + ((jc_packb_start + jr) * kc0_updated);
+                            int32_t* b_sum_ptr =
+                                pack_b_column_sum + (jc_packb_start + jr);
+                            int8_t* b_src_jr =
+                                (int8_t*)b
+                                + (cs_b * (jc + jc_packb_start + jr));
 
-                            if (nr_mult_16 > 0) {
-                                // group loop
-                                for (iter_t group = group_start;
-                                     group <= group_end; group++) {
-                                    md_t k_start =
-                                        dlp_max(group * group_size, pc);
-                                    md_t k_end =
-                                        dlp_min(((group + 1) * group_size - 1),
-                                                pc + kc0 - 1);
-                                    md_t kg0 = k_end - k_start + 1;
+                            if (nr0 < NR) {
+                                md_t nr_mult_16  = (nr0 / 16) * 16;
+                                md_t nr0_rem     = nr0 % 16;
+                                md_t nr0_updated = nr_mult_16;
 
-                                    ((packb_s32_s8)lcntx->packb_fun_ptr)(
-                                        b_dst_jr + (k_start - pc) * nr0_updated,
-                                        b_sum_ptr + (group * nc0_updated),
-                                        b_src_jr + (rs_b * k_start), rs_b, cs_b,
-                                        nr_mult_16, kg0, &rs_b_use, &cs_b_use);
+                                if (nr_mult_16 > 0) {
+                                    // group loop
+                                    for (iter_t group = group_start;
+                                         group <= group_end; group++) {
+                                        md_t k_start =
+                                            dlp_max(group * group_size, pc);
+                                        md_t k_end = dlp_min(
+                                            ((group + 1) * group_size - 1),
+                                            pc + kc0 - 1);
+                                        md_t kg0 = k_end - k_start + 1;
+
+                                        dlp_execute_packb_kernel(
+                                            lcntx->dlp_pack_kernel_hndl
+                                                .pack_b_hndl,
+                                            (void*)(b_src_jr
+                                                    + (rs_b * k_start)),
+                                            (void*)(b_dst_jr
+                                                    + (k_start - pc)
+                                                          * nr0_updated),
+                                            nr_mult_16, kg0, rs_b, cs_b,
+                                            &rs_b_use, &cs_b_use,
+                                            b_sum_ptr + (group * nc0_updated));
+                                    }
+                                    b_dst_jr += nr_mult_16 * kc0_updated;
+                                    b_sum_ptr += nr_mult_16;
+                                    b_src_jr += nr_mult_16 * cs_b;
                                 }
-                                b_dst_jr += nr_mult_16 * kc0_updated;
-                                b_sum_ptr += nr_mult_16;
-                                b_src_jr += nr_mult_16 * cs_b;
+
+                                if (nr0_rem > 0) {
+                                    nr0_updated = 16;
+                                    // group loop
+                                    for (iter_t group = group_start;
+                                         group <= group_end; group++) {
+                                        md_t k_start =
+                                            dlp_max(group * group_size, pc);
+                                        md_t k_end = dlp_min(
+                                            ((group + 1) * group_size - 1),
+                                            pc + kc0 - 1);
+                                        md_t kg0 = k_end - k_start + 1;
+
+                                        dlp_execute_packb_kernel(
+                                            lcntx->dlp_pack_kernel_hndl
+                                                .pack_b_hndl,
+                                            (void*)(b_src_jr
+                                                    + (rs_b * k_start)),
+                                            (void*)(b_dst_jr
+                                                    + (k_start - pc)
+                                                          * nr0_updated),
+                                            nr0_rem, kg0, rs_b, cs_b, &rs_b_use,
+                                            &cs_b_use,
+                                            b_sum_ptr + (group * nc0_updated));
+                                    }
+                                }
+                                // no fringe after this point
+                                continue;
                             }
 
-                            if (nr0_rem > 0) {
-                                md_t nr0_updated = 16;
-                                // group loop
-                                for (iter_t group = group_start;
-                                     group <= group_end; group++) {
-                                    md_t k_start =
-                                        dlp_max(group * group_size, pc);
-                                    md_t k_end =
-                                        dlp_min(((group + 1) * group_size - 1),
-                                                pc + kc0 - 1);
-                                    md_t kg0 = k_end - k_start + 1;
+                            // nr0 == NR
+                            md_t nr0_updated = NR;
+                            for (iter_t group = group_start; group <= group_end;
+                                 group++) {
+                                md_t k_start = dlp_max(group * group_size, pc);
+                                md_t k_end =
+                                    dlp_min(((group + 1) * group_size - 1),
+                                            pc + kc0 - 1);
+                                md_t kg0 = k_end - k_start + 1;
 
-                                    ((packb_s32_s8)lcntx->packb_fun_ptr)(
-                                        b_dst_jr + (k_start - pc) * nr0_updated,
-                                        b_sum_ptr + (group * nc0_updated),
-                                        b_src_jr + (rs_b * k_start), rs_b, cs_b,
-                                        nr0_rem, kg0, &rs_b_use, &cs_b_use);
-                                }
+                                dlp_execute_packb_kernel(
+                                    lcntx->dlp_pack_kernel_hndl.pack_b_hndl,
+                                    (void*)(b_src_jr + (rs_b * k_start)),
+                                    (void*)(b_dst_jr
+                                            + (k_start - pc) * nr0_updated),
+                                    NR, kg0, rs_b, cs_b, &rs_b_use, &cs_b_use,
+                                    b_sum_ptr + (group * nc0_updated));
                             }
-                            // no fringe after this point
-                            continue;
-                        }
-
-                        md_t nr0_updated = NR;
-                        // nr0 == NR
-                        for (iter_t group = group_start; group <= group_end;
-                             group++) {
-                            md_t k_start = dlp_max(group * group_size, pc);
-                            md_t k_end = dlp_min(((group + 1) * group_size - 1),
-                                                 pc + kc0 - 1);
-                            md_t kg0   = k_end - k_start + 1;
-
-                            ((packb_s32_s8)lcntx->packb_fun_ptr)(
-                                b_dst_jr + (k_start - pc) * nr0_updated,
-                                b_sum_ptr + (group * nc0_updated),
-                                b_src_jr + (rs_b * k_start), rs_b, cs_b, NR,
-                                kg0, &rs_b_use, &cs_b_use);
                         }
                     }
 
@@ -852,23 +867,13 @@ DLP_GEMM_5LOOP_UNIFIED(
                     quant_op_attr.grp_post_op_j = jc + jr;
 
 #ifdef DLP_KERNELS_ZEN4
-                    if (lcntx->dlp_quant_kernel_hndl.kernel_base != NULL) {
-                        dlp_execute_gemm_quant_kernel(
-                            &(lcntx->dlp_quant_kernel_hndl), mc0, nr0, kc0,
-                            (void*)a_use, rs_a_use, cs_a_use, a_block_stride,
-                            (void*)(b_use + (jr * kc0_updated)), rs_b_use,
-                            cs_b_use, 0, 0,
-                            (void*)dlp_offset_or_null_f32(c_use_ic, jr),
-                            rs_c_use, 1, (void*)&alpha, (void*)&beta0,
-                            post_op_list, &post_ops_attr, NULL, &quant_op_attr);
-                    } else {
-                        dlp_gemm_rowvar_s8s8s32os32_6x64m_sym_quant(
-                            mc0, nr0, kc0, a_use, rs_a_use, cs_a_use,
-                            a_block_stride, (b_use + (jr * kc0_updated)),
-                            rs_b_use, cs_b_use, (c_use_ic + jr), rs_c_use, 1,
-                            alpha, beta0, quant_op_attr, post_op_list,
-                            post_ops_attr);
-                    }
+                    dlp_execute_gemm_quant_kernel(
+                        &(lcntx->dlp_quant_kernel_hndl), mc0, nr0, kc0,
+                        (void*)a_use, rs_a_use, cs_a_use, a_block_stride,
+                        (void*)(b_use + (jr * kc0_updated)), rs_b_use, cs_b_use,
+                        0, 0, (void*)dlp_offset_or_null_f32(c_use_ic, jr),
+                        rs_c_use, 1, (void*)&alpha, (void*)&beta0, post_op_list,
+                        &post_ops_attr, NULL, &quant_op_attr);
 #endif
                     post_ops_attr.b_sum_offset += NR;
                 }

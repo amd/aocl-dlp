@@ -159,7 +159,24 @@ aocl_get_reorder_buf_size_s8s8s32os32_sym_quant(const char      order,
         return 0; // Only B is supported.
     }
 
+    // Using S8S8S32OS32 since s8s8 sym_quant uses vanilla S8S8S32OS32 context.
     dlp_gemm_cntx_t lcntx_g = *(dlp_gemm_get_global_cntx_obj(S8S8S32OS32));
+    err_no = dlp_gemm_upd_cntx_with_metadata(S8S8S32OS32, &lcntx_g, metadata);
+    if (err_no != DLP_CLSC_SUCCESS) {
+        DLP_METADATA_SET_ERROR(metadata, err_no);
+        return 0;
+    }
+    err_no = dlp_gemm_validate_metadata_with_lcntx(metadata, &lcntx_g);
+    if (err_no != DLP_CLSC_SUCCESS) {
+        DLP_METADATA_SET_ERROR(metadata, err_no);
+        return 0;
+    }
+    if (!dlp_reorder_ref_blocks_legal(lcntx_g.blksz.NR,
+                                      dlp_get_packb_s8s8s32o32_min_NR(),
+                                      lcntx_g.blksz.KC, 4)) {
+        DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_BLOCK_PARAMS);
+        return 0;
+    }
 
     md_t group_size;
     err_no =
@@ -544,6 +561,13 @@ aocl_reorder_s8s8s32os32_sym_quant(const char      order,
     dlp_rntm_init_from_global(&rntm_g);
 
     dlp_gemm_cntx_t lcntx_g = *(dlp_gemm_get_global_cntx_obj(S8S8S32OS32));
+    err_no = dlp_gemm_upd_cntx_with_metadata(S8S8S32OS32, &lcntx_g, metadata);
+    if (err_no != DLP_CLSC_SUCCESS) {
+        dlp_print_msg(" Failed to update context with metadata.", __FILE__,
+                      __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, err_no);
+        return;
+    }
 
     // KC must be aligned to group_size.
     md_t KC = dlp_gemm_align_kc_to_group(lcntx_g.blksz.KC, group_size);
@@ -574,6 +598,49 @@ aocl_reorder_s8s8s32os32_sym_quant(const char      order,
     }
 #endif
 
+    err_no = dlp_gemm_validate_hints(&lcntx_g);
+    if (err_no != DLP_CLSC_SUCCESS) {
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "GEMM hints must be zero (unset) or positive, got "
+                 "m_hint: %ld nt_hint: %ld\n",
+                 (lcntx_g.gemm_kernel_hints).m_hint,
+                 (lcntx_g.gemm_kernel_hints).nt_hint);
+        dlp_print_msg(msg, __FILE__, __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, err_no);
+        return;
+    }
+
+    lcntx_g.dlp_pack_kernel_hndl.pack_b_hndl.kernel_base = NULL;
+    dlp_init_and_get_packb_kernel_hndl(DLP_KERNEL_S8S8S32OF32, n, k, rs_b, cs_b,
+                                       &lcntx_g);
+    if (lcntx_g.dlp_pack_kernel_hndl.pack_b_hndl.kernel_base == NULL) {
+        DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_JIT_KERNEL);
+        return;
+    }
+    dlp_upd_pack_strides(DLP_KERNEL_S8S8S32OS32, &lcntx_g);
+
+    err_no = dlp_gemm_validate_metadata_with_lcntx(metadata, &lcntx_g);
+    if (err_no != DLP_CLSC_SUCCESS) {
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "Local cntx diverged from metadata, "
+                 "local cntx values -> MC: %ld, NC: %ld, KC: %ld, "
+                 "MR: %ld, NR: %ld\n",
+                 lcntx_g.blksz.MC, lcntx_g.blksz.NC, lcntx_g.blksz.KC,
+                 lcntx_g.blksz.MR, lcntx_g.blksz.NR);
+        dlp_print_msg(msg, __FILE__, __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, err_no);
+        return;
+    }
+
+    if (!dlp_reorder_ref_blocks_legal(lcntx_g.blksz.NR,
+                                      dlp_get_packb_s8s8s32o32_min_NR(),
+                                      lcntx_g.blksz.KC, 4)) {
+        DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_BLOCK_PARAMS);
+        return;
+    }
+
     // Create dummy b_reorder obj.
     dlp_gemm_obj_t b_reorder;
     b_reorder.storage.aligned_buffer = reorder_buf_addr;
@@ -586,8 +653,8 @@ aocl_reorder_s8s8s32os32_sym_quant(const char      order,
     b.width                  = n;
     b.length                 = k;
 
-    dlp_reorderb_nr64_s8s8s32o32_sym_quant(&b, &b_reorder, &rntm_g, &lcntx_g,
-                                           group_size);
+    dlp_reorderb_s8s8s32o32_sym_quant(&b, &b_reorder, &rntm_g, &lcntx_g,
+                                      group_size);
 }
 
 void
@@ -746,6 +813,13 @@ aocl_unreorder_s8s8s32os32_sym_quant(const char      order,
     }
 
     dlp_gemm_cntx_t lcntx_g = *(dlp_gemm_get_global_cntx_obj(S8S8S32OS32));
+    err_no = dlp_gemm_upd_cntx_with_metadata(S8S8S32OS32, &lcntx_g, metadata);
+    if (err_no != DLP_CLSC_SUCCESS) {
+        dlp_print_msg(" Failed to update context with metadata.", __FILE__,
+                      __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, err_no);
+        return;
+    }
 
 #ifdef DLP_KERNELS_ZEN4
     // The sym-quant n == 1 fast path stores a tight K-element column followed
@@ -763,14 +837,36 @@ aocl_unreorder_s8s8s32os32_sym_quant(const char      order,
     }
 #endif
 
-    // Symmetric-quant reorder uses the fixed-width intrinsic packer, not the
-    // JIT pack-B selection used by plain s8. Mirror its panel geometry: a
-    // full-K group retains table KC; other group sizes align KC to a group
-    // boundary. Do not apply metadata block parameters or GEMM hints here,
-    // since the matching reorder path does not consume them.
+    // A full-K group retains table KC; other group sizes align KC to a group
+    // boundary.
     md_t KC = (group_size == k)
                   ? lcntx_g.blksz.KC
                   : dlp_gemm_align_kc_to_group(lcntx_g.blksz.KC, group_size);
+
+    err_no = dlp_gemm_validate_hints(&lcntx_g);
+    if (err_no != DLP_CLSC_SUCCESS) {
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "GEMM hints must be zero (unset) or positive, got "
+                 "m_hint: %ld nt_hint: %ld\n",
+                 (lcntx_g.gemm_kernel_hints).m_hint,
+                 (lcntx_g.gemm_kernel_hints).nt_hint);
+        dlp_print_msg(msg, __FILE__, __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, err_no);
+        return;
+    }
+
+    // Hack to get the DE derived NR.
+    lcntx_g.dlp_pack_kernel_hndl.pack_b_hndl.kernel_base = NULL;
+    dlp_init_and_get_packb_kernel_hndl(DLP_KERNEL_S8S8S32OS32, n, k, rs_b, cs_b,
+                                       &lcntx_g);
+    dlp_upd_pack_strides(DLP_KERNEL_S8S8S32OS32, &lcntx_g);
+
+    err_no = dlp_gemm_validate_metadata_with_lcntx(metadata, &lcntx_g);
+    if (err_no != DLP_CLSC_SUCCESS) {
+        DLP_METADATA_SET_ERROR(metadata, err_no);
+        return;
+    }
 
     if (!dlp_reorder_ref_blocks_legal(
             lcntx_g.blksz.NR, dlp_get_packb_s8s8s32o32_min_NR(), KC, 4)) {

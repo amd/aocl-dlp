@@ -273,6 +273,90 @@ class JitPackBINT8Test : public ::testing::Test
                 << label << " wrote padded col_sum lane " << i;
         }
     }
+
+    // Packs a KC x N block the way the sym-quant 5-loop and reorder do: per NR
+    // panel, per K-group, one call per panel width. The bytes must equal a
+    // whole-block pack and each group slot must hold 128 * that group's sums.
+    void runGroupSlices(md_t NR, md_t N, md_t KC, md_t gs, bool colMajor)
+    {
+        auto gen = generate(NR, colMajor, /*s8=*/true);
+        ASSERT_NE(gen, nullptr) << "generation failed NR=" << NR;
+
+        const md_t rs_src  = colMajor ? 1 : N;
+        const md_t cs_src  = colMajor ? KC : 1;
+        const md_t KCu     = (KC + 3) & ~static_cast<md_t>(3);
+        const md_t nUpd    = (N + 15) & ~static_cast<md_t>(15);
+        const md_t nGroups = (KC + gs - 1) / gs;
+
+        std::vector<int8_t> src(static_cast<size_t>(KC)
+                                * static_cast<size_t>(N));
+        for (md_t ki = 0; ki < KC; ++ki) {
+            for (md_t ni = 0; ni < N; ++ni) {
+                src[static_cast<size_t>(ki * rs_src + ni * cs_src)] =
+                    static_cast<int8_t>((ki * 13 + ni * 7 + 3) & 0xFF);
+            }
+        }
+
+        const size_t        dstCount = packedBufSizeINT8(N, KC, NR);
+        std::vector<int8_t> ref(dstCount, 0);
+        dlp_reorder_ref_packb(ref.data(), src.data(), sizeof(int8_t), 4, N, KC,
+                              NR, 16, rs_src, cs_src);
+
+        constexpr size_t     kCanary = 64;
+        std::vector<int8_t>  dst(dstCount + kCanary, static_cast<int8_t>(0x5A));
+        std::vector<int32_t> sums(static_cast<size_t>(nGroups * nUpd), 0);
+
+        // width = live columns; padW = stored panel width (16 for lt16).
+        auto packSlice = [&](md_t col, md_t width, md_t padW, int8_t* panel) {
+            for (md_t g = 0; g < nGroups; ++g) {
+                const md_t  k0  = g * gs;
+                const md_t  kg0 = std::min(gs, KC - k0);
+                packBParams p(src.data() + k0 * rs_src + col * cs_src,
+                              panel + k0 * padW, width, kg0, rs_src, cs_src);
+                p.col_sum = sums.data() + g * nUpd + col;
+                ASSERT_EQ(gen->executeKernel(&p), kernelError::success);
+            }
+        };
+
+        for (md_t jr = 0; jr < N; jr += NR) {
+            const md_t nr0   = std::min(NR, N - jr);
+            int8_t*    panel = dst.data() + jr * KCu;
+            if (nr0 == NR) {
+                packSlice(jr, NR, NR, panel);
+                continue;
+            }
+            const md_t mult16 = (nr0 / 16) * 16;
+            if (mult16 > 0) {
+                packSlice(jr, mult16, mult16, panel);
+            }
+            if (nr0 > mult16) {
+                packSlice(jr + mult16, nr0 - mult16, 16, panel + mult16 * KCu);
+            }
+        }
+
+        const std::string label =
+            std::string(colMajor ? "colMajor " : "rowMajor ")
+            + "NR=" + std::to_string(NR) + " N=" + std::to_string(N)
+            + " KC=" + std::to_string(KC) + " gs=" + std::to_string(gs);
+
+        EXPECT_TRUE(std::equal(ref.begin(), ref.end(), dst.begin()))
+            << label << " packed bytes";
+        EXPECT_TRUE(std::all_of(
+            dst.begin() + dstCount, dst.end(),
+            [](int8_t v) { return v == static_cast<int8_t>(0x5A); }))
+            << label << " wrote past packed size";
+        for (md_t g = 0; g < nGroups; ++g) {
+            const md_t kEnd = std::min((g + 1) * gs, KC);
+            for (md_t ni = 0; ni < N; ++ni) {
+                int32_t sum = 0;
+                for (md_t ki = g * gs; ki < kEnd; ++ki) {
+                    sum += src[static_cast<size_t>(ki * rs_src + ni * cs_src)];
+                }
+                EXPECT_EQ(sums[static_cast<size_t>(g * nUpd + ni)], sum * 128)
+                    << label << " group " << g << " col " << ni;
+            }
+        }
+    }
 };
 
 TEST_F(JitPackBINT8Test, GenerateValidNR_RowMajor)
@@ -553,4 +637,31 @@ TEST_F(JitPackBINT8Test, ExecuteBeforeGenerate_ReturnsError)
     int8_t      dst[4] = {};
     packBParams params(src, dst, 4, 4, 4, 1);
     EXPECT_EQ(gen->executeKernel(&params), kernelError::error);
+}
+
+TEST_F(JitPackBINT8Test, S8GroupSlices_MatchWholeBlockAndPerGroupSums)
+{
+    if (!vnniSupported())
+        GTEST_SKIP() << "AVX-512 VNNI not supported";
+
+    for (md_t NR : { 16, 32, 48, 64, 128 }) {
+        const std::vector<md_t> nVals = { 1,  15,     16,      17,
+                                          NR, NR + 7, NR + 21, 2 * NR + 3 };
+        for (md_t N : nVals) {
+            for (md_t KC : { 4, 36, 64, 98, 130 }) {
+                const std::vector<md_t> gsVals = { 4, 8, 16, 32, 64, KC };
+                for (md_t gs : gsVals) {
+                    if (gs > KC) {
+                        continue;
+                    }
+                    SCOPED_TRACE("NR=" + std::to_string(NR)
+                                 + " N=" + std::to_string(N)
+                                 + " KC=" + std::to_string(KC)
+                                 + " gs=" + std::to_string(gs));
+                    runGroupSlices(NR, N, KC, gs, /*colMajor=*/false);
+                    runGroupSlices(NR, N, KC, gs, /*colMajor=*/true);
+                }
+            }
+        }
+    }
 }

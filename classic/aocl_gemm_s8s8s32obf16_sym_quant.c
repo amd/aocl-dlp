@@ -293,10 +293,29 @@ aocl_gemm_s8s8s32obf16_sym_quant(const char      order,
     dlp_rntm_init_from_global(&rntm_g);
 
     dlp_gemm_cntx_t lcntx_l = *(dlp_gemm_get_global_cntx_obj(S8S8S32OS32));
+
+    // Seed the DE with the runtime pool and any caller-pinned ways.
+    lcntx_l.thread_info.num_threads = rntm_g.num_threads;
+    lcntx_l.thread_info.ic_ways     = rntm_g.ic_ways;
+    lcntx_l.thread_info.jc_ways     = rntm_g.jc_ways;
+
     err = dlp_gemm_upd_cntx_with_metadata(S8S8S32OS32, &lcntx_l, metadata);
     if (err != DLP_CLSC_SUCCESS) {
         dlp_print_msg(" Failed to update context with metadata.", __FILE__,
                       __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, err);
+        goto err_hndl;
+    }
+
+    AOCL_DLP_MEMORY_TAG mtag_b_use = mtag_b;
+    if (is_column_major)
+        mtag_b_use = mtag_a;
+
+    err = dlp_gemm_validate_hints_with_call(&lcntx_l, mtag_b_use,
+                                            rntm_g.num_threads, rntm_g.ic_ways,
+                                            rntm_g.jc_ways);
+    if (err != DLP_CLSC_SUCCESS) {
+        dlp_print_msg(" Invalid GEMM hints for this call.", __FILE__, __LINE__);
         DLP_METADATA_SET_ERROR(metadata, err);
         goto err_hndl;
     }
@@ -367,6 +386,45 @@ aocl_gemm_s8s8s32obf16_sym_quant(const char      order,
 
     if (lcntx_l.dlp_quant_kernel_hndl.kernel_base == NULL) {
         DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_JIT_KERNEL);
+        goto err_hndl;
+    }
+
+    // Execute with the split under which the DE selected the tile.
+    rntm_g.ic_ways = lcntx_l.thread_info.ic_ways;
+    rntm_g.jc_ways = lcntx_l.thread_info.jc_ways;
+
+    // Generate the packB kernel iff B packing is explicitly required.
+    // If B matrix is already reordered, B packing kernel will neither be
+    // queried nor generated.
+    lcntx_l.dlp_pack_kernel_hndl.pack_b_hndl.kernel_base = NULL;
+
+    if (mtag_b_use == PACK) {
+        if (is_column_major == TRUE) {
+            dlp_init_and_get_packb_kernel_hndl(DLP_KERNEL_S8S8S32OBF16, m, k,
+                                               rs_a, cs_a, &lcntx_l);
+        } else {
+            dlp_init_and_get_packb_kernel_hndl(DLP_KERNEL_S8S8S32OBF16, n, k,
+                                               rs_b, cs_b, &lcntx_l);
+        }
+
+        if (lcntx_l.dlp_pack_kernel_hndl.pack_b_hndl.kernel_base == NULL) {
+            DLP_METADATA_SET_ERROR(metadata, DLP_CLSC_INVALID_JIT_KERNEL);
+            goto err_hndl;
+        }
+    }
+
+    dlp_upd_pack_strides(DLP_KERNEL_S8S8S32OBF16_SYM_QUANT, &lcntx_l);
+    err = dlp_gemm_validate_metadata_with_lcntx(metadata, &lcntx_l);
+    if (err != DLP_CLSC_SUCCESS) {
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "Local cntx diverged from metadata, "
+                 "local cntx values -> MC: %ld, NC: %ld, KC: %ld, "
+                 "MR: %ld, NR: %ld\n",
+                 lcntx_l.blksz.MC, lcntx_l.blksz.NC, lcntx_l.blksz.KC,
+                 lcntx_l.blksz.MR, lcntx_l.blksz.NR);
+        dlp_print_msg(msg, __FILE__, __LINE__);
+        DLP_METADATA_SET_ERROR(metadata, err);
         goto err_hndl;
     }
 

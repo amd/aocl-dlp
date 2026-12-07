@@ -764,6 +764,11 @@ quantS8FamilyDEBackendBase::quantS8FamilyDEBackendBase()
     if (!isAvx512 || !isAvx512Vnni) {
         canGenerateKernelInfo = false;
     }
+
+    isAnalyticalShapeModelArch = arch_utils::archConfigManager::getInstance()
+                                     .isAvx512VnniSupportedByConfiguredArch()
+                                 && arch_utils::archConfigManager::getInstance()
+                                        .isZen5SimilarConfiguredArch();
 }
 
 gemmQuantS8S4DEBackend::gemmQuantS8S4DEBackend()
