@@ -129,8 +129,8 @@ AOCL-DLP is optimized for AMD processors and requires specific minimum architect
 | f32 (float)                      | AVX2/FMA3            | AMD Zen1 and newer |
 | bf16 × bf16 → f32                | AVX2/FMA3            | AVX512_BF16 enables native BF16 kernels |
 | bf16 × s8                        | AVX512_BF16 + AVX512_VNNI | Mixed-precision BF16 APIs |
-| bf16 × s4                        | AVX512_BF16 + AVX512_VNNI + AVX512_VBMI + GFNI | Mixed-precision BF16 APIs |
-| bf16 × u4                        | AVX512_BF16 + AVX512_VNNI + AVX512_VBMI | Mixed-precision BF16 APIs |
+| bf16 × s4                        | AVX512_BF16 + AVX512_VBMI + AVX512_VL | Mixed-precision BF16 APIs |
+| bf16 × u4                        | AVX512_BF16 + AVX512_VBMI + AVX512_VL | Mixed-precision BF16 APIs |
 | f32 × f16 → f32                  | AVX512               | Mixed-precision API |
 | f16 × f16 → f16/f32              | AVX512_FP16          | Native FP16 APIs |
 | int8 (int8, uint8)               | AVX512_VNNI          | Quantized GEMM APIs |
