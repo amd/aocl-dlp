@@ -76,6 +76,9 @@ enum class kernelDatatype : uint8_t
     f16f16f16of16, // FP16×FP16 → FP16 (with native FP16 accumulator)
     f16f16f16of32, // FP16×FP16 → F32  (native FP16 accumulator, F32 output)
     f32f16f32of32, // F32×FP16 → F32 (mixed-precision, B stored as FP16)
+    // F32×BF16 → F32. A is rounded to BF16 inside the BF16 microkernel, so
+    // the product inputs are those of bf16bf16f32of32 on a pre-rounded A.
+    f32bf16f32of32,
     // Symmetric group-quantized (GroupScale) quant kernel datatypes.
     s8s8s32of32_sym_quant,
     s8s8s32obf16_sym_quant,

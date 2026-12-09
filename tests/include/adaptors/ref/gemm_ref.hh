@@ -106,6 +106,25 @@ aocl_gemm_f32f16f32of32_ref(const char      order,
                             int             ldc,
                             dlp_metadata_t* post_ops);
 
+// F32xBF16 -> F32 reference: A is rounded to BF16 (round-to-nearest-even)
+// before the multiply, matching the aocl_gemm_f32bf16f32of32 contract.
+void
+aocl_gemm_f32bf16f32of32_ref(const char      order,
+                             const char      transa,
+                             const char      transb,
+                             const md_t      m,
+                             const md_t      n,
+                             const md_t      k,
+                             float           alpha,
+                             const float*    A,
+                             int             lda,
+                             const bfloat16* B,
+                             int             ldb,
+                             float           beta,
+                             float*          C,
+                             int             ldc,
+                             dlp_metadata_t* post_ops);
+
 void
 aocl_gemm_bf16bf16f32of32_ref(const char      order,
                               const char      transa,

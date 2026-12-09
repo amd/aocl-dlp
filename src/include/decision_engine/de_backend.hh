@@ -968,13 +968,18 @@ class gemmBF16DEBackend final : public iDEBackend
         }
 
         // L1-cache aliasing mitigation for BF16 GEMV N=1 (MR=16).
-        // Same condition as F32; rsA in BF16 elements -> bytes via
-        // sizeof(uint16_t). See alias_detection_utils.hh. Restricted
-        // to unpacked A so packed/reordered tags with rs_a==1 don't
-        // spuriously trigger the two-pass kernel.
+        // Same condition as F32; rsA in elements of A -> bytes via the size
+        // A is stored at (BF16, or F32 for f32bf16f32of32). See
+        // alias_detection_utils.hh. Restricted to unpacked A so
+        // packed/reordered tags with rs_a==1 don't spuriously trigger the
+        // two-pass kernel.
+        const size_t aElemBytes =
+            (k_dtype == kernel_frame::kernelDatatype::f32bf16f32of32)
+                ? sizeof(float)
+                : sizeof(uint16_t);
         const bool aliasMrSplit =
             (n == 1 && mtag_a == AOCL_DLP_MEMORY_TAG::UNPACKED)
-                ? alias_detection::shouldUseMrSplit(rs_a, sizeof(uint16_t), mr)
+                ? alias_detection::shouldUseMrSplit(rs_a, aElemBytes, mr)
                 : false;
 
         md_t kc_rounded =
@@ -1112,7 +1117,12 @@ class gemmBF16DEBackend final : public iDEBackend
         // the caller pinned MR through metadata.
         if (skinnyN && !gemmShapeModelUtils::isMRFixedByCaller(in)
             && (mtag_a == AOCL_DLP_MEMORY_TAG::UNPACKED)
-            && alias_detection::shouldUseMrSplit(rs_a, sizeof(uint16_t), mr)) {
+            && alias_detection::shouldUseMrSplit(
+                rs_a,
+                (k_dtype == kernel_frame::kernelDatatype::f32bf16f32of32)
+                    ? sizeof(float)
+                    : sizeof(uint16_t),
+                mr)) {
             mr = std::min<md_t>(mr, alias_detection::getAliasSafeMrCap());
         }
 

@@ -72,6 +72,12 @@ class jitGEMMBF16 : public Xbyak::CodeGenerator
     int MR, NR, K_UNROLL, PREFETCH_C_DIST;
     int c_downscale;
 
+    // A is stored as F32 (f32bf16f32of32) instead of BF16. The kernel then
+    // rounds each k-pair of A to BF16 before the DPBF16PS, and walks A with
+    // F32 strides. B, C and everything after the accumulation are unchanged.
+    bool aIsF32     = false;
+    int  aElemBytes = sizeof(int16_t);
+
     // Register allocations
     Xbyak::Reg64 regTmpAptr, regBptr, regTmpCptr, regRsA, regCsA, regRsB,
         regRsC, regKIter;
@@ -97,8 +103,8 @@ class jitGEMMBF16 : public Xbyak::CodeGenerator
     // BF16 Memory operations
     dlp::jit::jitGeneratorError loadBValuesBF16();
 
-    // BF16 computation: A (BF16) broadcast and multiply-add with B
-    // (BF16) -> C (F32)
+    // BF16 computation: A (BF16, or F32 rounded to BF16 when aIsF32) broadcast
+    // and multiply-add with B (BF16) -> C (F32)
     dlp::jit::jitGeneratorError BroadcastABF16withB(bool isRemainder);
 
     dlp::jit::jitGeneratorError kLoopCompute(bool isRemainder, int kUnroll);

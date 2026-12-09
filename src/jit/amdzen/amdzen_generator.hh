@@ -190,8 +190,19 @@ class jitAmdZenBF16 : public dlp::jit::gemmJitGenerator
     utils::kernelInstrType                         kType;
     int                                            numElemsPerReg;
 
+    // True when the A operand is stored as F32 and rounded to BF16 by the
+    // kernels (see jitAmdZenF32BF16). False for the BF16 datatypes.
+    bool mAIsF32;
+
     void setGeneratorKernelMetaInfo(
         dlp::kernel_frame::kernelInstrPreference kInstPref);
+
+  protected:
+    // For a generator that serves another datatype off the BF16 kernels.
+    jitAmdZenBF16(
+        std::vector<dlp::kernel_frame::kernelDatatype> kernelDatatypes,
+        std::vector<dlp::cpu_utils::isaFeature>        isaFeaturesRequired,
+        bool                                           aIsF32);
 
   public:
     // jitAVX512 base;
@@ -240,6 +251,27 @@ class jitAmdZenBF16 : public dlp::jit::gemmJitGenerator
     std::unique_ptr<dlp::jit::gemmJitGenerator> clone() override
     {
         return std::make_unique<jitAmdZenBF16>();
+    }
+};
+
+// F32xBF16->F32 (f32bf16f32of32). The BF16 GEMM and GEMV kernels with one
+// change: A is read as F32 and rounded to BF16 ahead of the DPBF16PS. B, its
+// packing and the tiles are those of the BF16 datatypes.
+//
+// Only the AVX512-BF16 kernels are generated; there is no F32 reroute.
+class jitAmdZenF32BF16 : public jitAmdZenBF16
+{
+  public:
+    jitAmdZenF32BF16();
+    ~jitAmdZenF32BF16() override                         = default;
+    jitAmdZenF32BF16(const jitAmdZenF32BF16&)            = delete;
+    jitAmdZenF32BF16& operator=(const jitAmdZenF32BF16&) = delete;
+    jitAmdZenF32BF16(jitAmdZenF32BF16&&)                 = delete;
+    jitAmdZenF32BF16& operator=(jitAmdZenF32BF16&&)      = delete;
+
+    std::unique_ptr<dlp::jit::gemmJitGenerator> clone() override
+    {
+        return std::make_unique<jitAmdZenF32BF16>();
     }
 };
 

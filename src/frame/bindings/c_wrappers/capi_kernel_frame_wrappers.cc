@@ -84,6 +84,8 @@ get_kernel_family_name(kernelDatatype kDtype)
             return "dlp_f16f16f16of32_jit_kernel";
         case kernelDatatype::f32f16f32of32:
             return "dlp_f32f16f32of32_jit_kernel";
+        case kernelDatatype::f32bf16f32of32:
+            return "dlp_f32bf16f32of32_jit_kernel";
         default:
             return "dlp_unknown_jit_kernel";
     }
@@ -178,8 +180,9 @@ dlp_get_gemm_kernelInfo_by_dtype(kernelDatatype                 kDType,
                 c_downscale, thread_info, gemm_hints, blksz_set_mask,
                 kernelRoutineType::gemm, kDType);
     } else if ((kDType == dlp::kernel_frame::kernelDatatype::bf16bf16f32obf16)
+               || (kDType == dlp::kernel_frame::kernelDatatype::bf16bf16f32of32)
                || (kDType
-                   == dlp::kernel_frame::kernelDatatype::bf16bf16f32of32)) {
+                   == dlp::kernel_frame::kernelDatatype::f32bf16f32of32)) {
         return dlp::de::decisionEngineInstance()
             .getGemmKernelInfoForInputFastPath<dlp::de::gemmBF16DEBackend>(
                 m, n, k, rs_a, cs_a, rs_b, cs_b, rs_c, cs_c, alpha, beta,
@@ -309,6 +312,7 @@ dlp_upd_pack_strides(kernel_datatype_t k_dtype, dlp_gemm_cntx_t* cntx)
 
         case kernelDatatype::bf16bf16f32obf16:
         case kernelDatatype::bf16bf16f32of32:
+        case kernelDatatype::f32bf16f32of32:
             elems_per_step = 2;
             packb_cs       = cache_line_size / (md_t)sizeof(int16_t);
             break;

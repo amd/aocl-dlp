@@ -233,6 +233,12 @@ struct generatorParams
     // ABI.
     bool storeHalfWidthResults = false;
 
+    // BF16 GEMM generator only: A is stored as F32 and is rounded to BF16 in
+    // the kernel, a k-pair at a time, ahead of the DPBF16PS. Set by the
+    // orchestrator from the datatype it serves, so like the flag above it is
+    // not part of kernelInfo and never enters the cache key or ABI.
+    bool aIsF32 = false;
+
     generatorParams(md_t                           _MR,
                     md_t                           _NR,
                     int                            _K_UNROLL,
@@ -277,6 +283,7 @@ struct generatorParams
         , kType(other.kType)
         , kernelOps(other.kernelOps)
         , storeHalfWidthResults(other.storeHalfWidthResults)
+        , aIsF32(other.aIsF32)
     {
     }
 
@@ -297,6 +304,7 @@ struct generatorParams
             kType                 = other.kType;
             kernelOps             = other.kernelOps;
             storeHalfWidthResults = other.storeHalfWidthResults;
+            aIsF32                = other.aIsF32;
         }
         return *this;
     }
@@ -316,6 +324,7 @@ struct generatorParams
         , kType(other.kType)
         , kernelOps(std::move(other.kernelOps))
         , storeHalfWidthResults(other.storeHalfWidthResults)
+        , aIsF32(other.aIsF32)
     {
     }
 
@@ -336,6 +345,7 @@ struct generatorParams
             kType                 = other.kType;
             kernelOps             = std::move(other.kernelOps);
             storeHalfWidthResults = other.storeHalfWidthResults;
+            aIsF32                = other.aIsF32;
         }
         return *this;
     }
@@ -396,6 +406,11 @@ struct gemvN1GeneratorParams
     // store compacts the de-interleaved I results 2I->I along M.
     bool storeHalfWidthResults = false;
 
+    // BF16 GEMV generator only: the matrix A is stored as F32 and is rounded
+    // to BF16 in the kernel as it is loaded, ahead of the DPBF16PS. Set by the
+    // orchestrator from the datatype it serves.
+    bool aIsF32 = false;
+
     // Constructor
     gemvN1GeneratorParams(int                              _MR,
                           int                              _M_LEFT,
@@ -438,6 +453,7 @@ struct gemvN1GeneratorParams
         , kernelOps(other.kernelOps)
         , aliasMrSplit(other.aliasMrSplit)
         , storeHalfWidthResults(other.storeHalfWidthResults)
+        , aIsF32(other.aIsF32)
     {
     }
     // Copy assignment operator
@@ -458,6 +474,7 @@ struct gemvN1GeneratorParams
             kernelOps             = other.kernelOps;
             aliasMrSplit          = other.aliasMrSplit;
             storeHalfWidthResults = other.storeHalfWidthResults;
+            aIsF32                = other.aIsF32;
         }
         return *this;
     }
@@ -478,6 +495,7 @@ struct gemvN1GeneratorParams
         , kernelOps(std::move(other.kernelOps))
         , aliasMrSplit(other.aliasMrSplit)
         , storeHalfWidthResults(other.storeHalfWidthResults)
+        , aIsF32(other.aIsF32)
     {
     }
 
@@ -499,6 +517,7 @@ struct gemvN1GeneratorParams
             kernelOps             = std::move(other.kernelOps);
             aliasMrSplit          = other.aliasMrSplit;
             storeHalfWidthResults = other.storeHalfWidthResults;
+            aIsF32                = other.aIsF32;
         }
         return *this;
     }
@@ -548,6 +567,11 @@ struct gemvM1GeneratorParams
     // output width. Folded by the orchestrator. For M1 (row-major m=1) the
     // store compacts the de-interleaved I results 2I->I along N.
     bool storeHalfWidthResults = false;
+
+    // BF16 GEMV generator only: the row vector A (x to the kernel) is stored
+    // as F32 and is rounded to BF16 in the kernel, a k-pair at a time, ahead
+    // of the DPBF16PS. Set by the orchestrator from the datatype it serves.
+    bool aIsF32 = false;
 
     // Constructor
     gemvM1GeneratorParams(int                              _c_downscale,
@@ -609,6 +633,7 @@ struct gemvM1GeneratorParams
         , kType(other.kType)
         , kernelOps(other.kernelOps)
         , storeHalfWidthResults(other.storeHalfWidthResults)
+        , aIsF32(other.aIsF32)
     {
     }
 
@@ -638,6 +663,7 @@ struct gemvM1GeneratorParams
             kType                 = other.kType;
             kernelOps             = other.kernelOps;
             storeHalfWidthResults = other.storeHalfWidthResults;
+            aIsF32                = other.aIsF32;
         }
         return *this;
     }
@@ -666,6 +692,7 @@ struct gemvM1GeneratorParams
         , kType(other.kType)
         , kernelOps(std::move(other.kernelOps))
         , storeHalfWidthResults(other.storeHalfWidthResults)
+        , aIsF32(other.aIsF32)
     {
     }
 
@@ -695,6 +722,7 @@ struct gemvM1GeneratorParams
             kType                 = other.kType;
             kernelOps             = std::move(other.kernelOps);
             storeHalfWidthResults = other.storeHalfWidthResults;
+            aIsF32                = other.aIsF32;
         }
         return *this;
     }

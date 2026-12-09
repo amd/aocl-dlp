@@ -66,6 +66,7 @@ cd build
 10. **quantization.c** - Example of quantized inference
 11. **post_ops_combinations.c** - Multiple post-operations in sequence
 12. **eltwise_ops.c** - Element-wise operations without GEMM
+13. **simple_gemm_f32bf16.c** - F32 x BF16 -> F32 matrix multiplication (A rounded to BF16 in-kernel), with B reordered via the BF16 reorder API
 
 ## Requirements
 

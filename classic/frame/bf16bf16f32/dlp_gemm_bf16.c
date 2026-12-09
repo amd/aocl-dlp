@@ -54,19 +54,47 @@ typedef void (*dlp_gemm_rowvar_bf16)(const md_t,
                                      dlp_gemm_post_op_attr);
 
 #ifdef DLP_KERNELS_ZEN4
-DLP_GEMV(bfloat16, bfloat16, float, bf16bf16f32of32)
+// The GEMV (m == 1 or n == 1) loops over the AVX512-BF16 GEMV kernels, shared
+// by the datatypes that differ only in how A is stored: BF16 (bf16bf16f32o*)
+// and F32 (f32bf16f32of32, where the kernels round A to BF16 as they read
+// it). The loops only ever offset into A, so A is taken untyped along with
+// its element size. Strides stay in elements, as the kernels expect.
+//
+// Packing A is only available for the bf16bf16f32o* APIs: the pack-A kernel
+// takes a BF16 A, so f32bf16f32of32 (which does not pack A for now) never
+// passes mtag_a == PACK.
+static void
+dlp_gemv_rowvar_avx512bf16_impl(const md_t                m,
+                                const md_t                n,
+                                const md_t                k,
+                                const void*               a,
+                                const md_t                a_elem_size,
+                                const md_t                rs_a,
+                                const md_t                cs_a,
+                                const AOCL_DLP_MEMORY_TAG mtag_a,
+                                const bfloat16*           b,
+                                const md_t                rs_b,
+                                const md_t                cs_b,
+                                const AOCL_DLP_MEMORY_TAG mtag_b,
+                                float*                    c,
+                                const md_t                rs_c,
+                                const md_t                cs_c,
+                                const float               alpha,
+                                const float               beta,
+                                dlp_gemm_thrinfo_t*       thread,
+                                dlp_gemm_cntx_t*          lcntx,
+                                dlp_gemm_post_op*         post_op_list,
+                                DLP_TYPE                  c_downscale)
 {
-    (void)rntm; /* Threading handled via thread object, not rntm. */
-
     md_t NC = lcntx->blksz.NC;
     md_t KC = lcntx->blksz.KC;
     md_t MC = lcntx->blksz.MC;
     md_t NR = lcntx->blksz.NR;
 
     // Strides are updated based on matrix packing/reordering.
-    bfloat16* a_use    = (bfloat16*)a;
-    md_t      rs_a_use = rs_a;
-    md_t      cs_a_use = cs_a;
+    const void* a_use    = a;
+    md_t        rs_a_use = rs_a;
+    md_t        cs_a_use = cs_a;
 
     bfloat16* b_use    = (bfloat16*)b;
     md_t      rs_b_use = rs_b;
@@ -141,9 +169,9 @@ DLP_GEMV(bfloat16, bfloat16, float, bf16bf16f32of32)
         dlp_thread_task_range(&thread_ic, m, MR, FALSE, &ic_start, &ic_end);
 
         for (iter_t ic = ic_start; ic < ic_end; ic += MC) {
-            md_t            mc0          = dlp_min((ic_end - ic), MC);
-            const bfloat16* a_use        = a + ic * rs_a;
-            c_use                        = c + ic * rs_c;
+            md_t        mc0   = dlp_min((ic_end - ic), MC);
+            const void* a_use = (const char*)a + a_elem_size * (ic * rs_a);
+            c_use             = c + ic * rs_c;
             post_ops_attr.post_op_c_i    = ic;
             post_ops_attr.post_op_c_j    = 0;
             post_ops_attr.rs_c_downscale = rs_c;
@@ -157,16 +185,16 @@ DLP_GEMV(bfloat16, bfloat16, float, bf16bf16f32of32)
                         dlp_malloc_page_aligned(mem_a_size_req, &ret_err);
                 }
 
-                ((pack_bf16)lcntx->packa_fun_ptr)(pack_a_buffer_bf16,
-                                                  (a + (rs_a * ic)), rs_a, cs_a,
-                                                  mc0, k, &rs_a_use, &cs_a_use);
+                ((pack_bf16)lcntx->packa_fun_ptr)(
+                    pack_a_buffer_bf16, ((const bfloat16*)a + (rs_a * ic)),
+                    rs_a, cs_a, mc0, k, &rs_a_use, &cs_a_use);
                 a_use = pack_a_buffer_bf16;
             }
             // Call dlp_gemv_n_one kernel
             // If JIT kernel is not generated, the code early returns and will
             // not reach the gemv loop. Therefore no null check required here.
             dlp_execute_kernel(&(lcntx->dlp_kernel_hndl), mc0, 1, k,
-                               (bfloat16*)a_use, rs_a_use, cs_a_use, 1,
+                               (void*)a_use, rs_a_use, cs_a_use, 1,
                                (bfloat16*)b_use, rs_b_use, cs_b_use, 0, 0,
                                c_use, rs_c, cs_c, (void*)&alpha, (void*)&beta,
                                post_op_list, &post_ops_attr);
@@ -208,8 +236,9 @@ DLP_GEMV(bfloat16, bfloat16, float, bf16bf16f32of32)
                     dlp_malloc_page_aligned(mem_a_size_req, &ret_err);
             }
 
-            ((pack_bf16)lcntx->packa_fun_ptr)(pack_a_buffer_bf16, a, rs_a, cs_a,
-                                              1, k, &rs_a_use, &cs_a_use);
+            ((pack_bf16)lcntx->packa_fun_ptr)(pack_a_buffer_bf16,
+                                              (const bfloat16*)a, rs_a, cs_a, 1,
+                                              k, &rs_a_use, &cs_a_use);
 
             a_use = pack_a_buffer_bf16;
         }
@@ -280,8 +309,8 @@ DLP_GEMV(bfloat16, bfloat16, float, bf16bf16f32of32)
             // If JIT kernel is not generated, the code early returns and will
             // not reach the gemv loop. Therefore no null check required here.
             dlp_execute_kernel(
-                &(lcntx->dlp_kernel_hndl), 1, nc0, k, (bfloat16*)a_use,
-                rs_a_use, cs_a_use, 1, (bfloat16*)b_use, rs_b_use, cs_b_use,
+                &(lcntx->dlp_kernel_hndl), 1, nc0, k, (void*)a_use, rs_a_use,
+                cs_a_use, 1, (bfloat16*)b_use, rs_b_use, cs_b_use,
                 n_sub_updated, jc_cur_loop_rem, c_use, rs_c, cs_c,
                 (void*)&alpha, (void*)&beta, post_op_list, &post_ops_attr);
 
@@ -300,30 +329,48 @@ DLP_GEMV(bfloat16, bfloat16, float, bf16bf16f32of32)
     }
 }
 #endif
+// The 5-loop over the AVX512-BF16 GEMM microkernel, shared by the datatypes
+// that differ only in how A is stored: BF16 (bf16bf16f32o*) and F32
+// (f32bf16f32of32, where the microkernel rounds A to BF16 as it reads it).
+// The loop only ever offsets into A, so A is taken untyped along with its
+// element size. Strides stay in elements, as the microkernel expects.
+//
+// Packing A is only available for a BF16 A; the callers of an F32 A never
+// pass mtag_a == PACK.
 // B should always be packed.
-DLP_GEMM_5LOOP_AVX512BF16(bfloat16, bfloat16, float, bf16bf16f32of32)
+static void
+dlp_gemm_rowvar_avx512bf16_impl(const md_t                m,
+                                const md_t                n,
+                                const md_t                k,
+                                const void*               a,
+                                const md_t                a_elem_size,
+                                const md_t                rs_a,
+                                const md_t                cs_a,
+                                const AOCL_DLP_MEMORY_TAG mtag_a,
+                                const bfloat16*           b,
+                                md_t                      rs_b,
+                                md_t                      cs_b,
+                                AOCL_DLP_MEMORY_TAG       mtag_b,
+                                float*                    c,
+                                const md_t                rs_c,
+                                const md_t                cs_c,
+                                const float               alpha,
+                                const float               beta,
+                                dlp_gemm_thrinfo_t*       thread,
+                                dlp_gemm_cntx_t*          lcntx,
+                                dlp_gemm_post_op*         post_op_list,
+                                DLP_TYPE                  c_downscale)
 {
-#ifdef DLP_KERNELS_ZEN4
-    // Handle using DLP_GEMV when m or/and n equal to 1
-    // The avx512 check will be removed when avx2 kernels added in future
-    if ((n == 1) || (m == 1)) {
-        dlp_gemv_rowvar_bf16bf16f32of32(
-            m, n, k, a, rs_a, cs_a, mtag_a, b, rs_b, cs_b, mtag_b, c, rs_c,
-            cs_c, alpha, beta, rntm, thread, lcntx, post_op_list, c_downscale);
-        return;
-    }
-#endif
-
     md_t NC = lcntx->blksz.NC;
     md_t KC = lcntx->blksz.KC;
     md_t MC = lcntx->blksz.MC;
     md_t NR = lcntx->blksz.NR;
     md_t MR = lcntx->blksz.MR;
 
-    const int16_t* a_use          = NULL;
-    md_t           cs_a_use       = cs_a;
-    md_t           rs_a_use       = rs_a;
-    md_t           a_block_stride = 0;
+    const void* a_use          = NULL;
+    md_t        cs_a_use       = cs_a;
+    md_t        rs_a_use       = rs_a;
+    md_t        a_block_stride = 0;
 
     const int16_t* b_use    = NULL;
     md_t           rs_b_use = rs_b;
@@ -558,10 +605,12 @@ DLP_GEMM_5LOOP_AVX512BF16(bfloat16, bfloat16, float, bf16bf16f32of32)
                 }
 
                 if (mtag_a == UNPACKED) {
-                    a_use = a + (rs_a * ic) + (cs_a * pc);
+                    a_use = (const char*)a
+                            + (a_elem_size * ((rs_a * ic) + (cs_a * pc)));
 
-                    // bf16 kernel reads 2 elements, totalling 4 bytes in a
-                    // single broadcast for use in bf16 instruction.
+                    // bf16 kernel consumes 2 elements of A per step: 4 bytes
+                    // in a single broadcast for a BF16 A, 8 bytes rounded to
+                    // that same pair for an F32 A.
                     // Non bf16 based kernel requires update to this code.
                     cs_a_use       = 2;
                     a_block_stride = rs_a;
@@ -576,9 +625,11 @@ DLP_GEMM_5LOOP_AVX512BF16(bfloat16, bfloat16, float, bf16bf16f32of32)
                             dlp_malloc_page_aligned(mem_a_size_req, &ret_err);
                     }
 
+                    // Only reached for a BF16 A.
                     ((pack_bf16)lcntx->packa_fun_ptr)(
-                        pack_a_buffer_bf16, (a + (rs_a * ic) + (cs_a * pc)),
-                        rs_a, cs_a, mc0, kc0, &rs_a_use, &cs_a_use);
+                        pack_a_buffer_bf16,
+                        ((const bfloat16*)a + (rs_a * ic) + (cs_a * pc)), rs_a,
+                        cs_a, mc0, kc0, &rs_a_use, &cs_a_use);
                     a_use          = pack_a_buffer_bf16;
                     a_block_stride = rs_a_use;
                 }
@@ -596,8 +647,8 @@ DLP_GEMM_5LOOP_AVX512BF16(bfloat16, bfloat16, float, bf16bf16f32of32)
                     // and will not reach the gemm loop. Therefore no null
                     // check required here.
                     dlp_execute_kernel(
-                        &(lcntx->dlp_kernel_hndl), mc0, nr0, kc0,
-                        (int16_t*)a_use, rs_a_use, cs_a_use, a_block_stride,
+                        &(lcntx->dlp_kernel_hndl), mc0, nr0, kc0, (void*)a_use,
+                        rs_a_use, cs_a_use, a_block_stride,
                         (int16_t*)(b_use + (jr * kc0_updated)), rs_b_use,
                         cs_b_use, 0, 0, (c_use_ic + jr), rs_c_use, 1,
                         (void*)&alpha, (void*)&beta0, post_op_list,
@@ -633,6 +684,35 @@ DLP_GEMM_5LOOP_AVX512BF16(bfloat16, bfloat16, float, bf16bf16f32of32)
             dlp_free_page_aligned(temp_scal_c_buffer_bf16);
         }
     }
+}
+
+// F32 A, BF16 B, F32 C. Runs the BF16 5-loop above over an F32 A; the
+// microkernel generated for this datatype rounds A to BF16 as it reads it.
+// The entry point only reaches this with an AVX512-BF16 kernel and an unpacked
+// row-major A.
+DLP_GEMM_5LOOP_UNIFIED(float, bfloat16, float, float, f32bf16f32of32,
+                       /* mutable */)
+{
+    // Extract operations from bundle into local variables
+    DLP_GEMM_OPS_EXTRACT(ops);
+    (void)a_quant_op;
+    (void)b_quant_op;
+    (void)rntm;
+
+#ifdef DLP_KERNELS_ZEN4
+    // GEMV shapes run on the BF16 GEMV kernels generated to read an F32 A.
+    if ((n == 1) || (m == 1)) {
+        dlp_gemv_rowvar_avx512bf16_impl(m, n, k, a, sizeof(float), rs_a, cs_a,
+                                        mtag_a, b, rs_b, cs_b, mtag_b, c, rs_c,
+                                        cs_c, alpha, beta, thread, lcntx,
+                                        post_op_list, c_downscale);
+        return;
+    }
+#endif
+
+    dlp_gemm_rowvar_avx512bf16_impl(
+        m, n, k, a, sizeof(float), rs_a, cs_a, mtag_a, b, rs_b, cs_b, mtag_b, c,
+        rs_c, cs_c, alpha, beta, thread, lcntx, post_op_list, c_downscale);
 }
 
 // Kernel function prototypes
@@ -1327,9 +1407,22 @@ DLP_GEMM_5LOOP_UNIFIED(bfloat16, bfloat16, float, float, bf16bf16f32of32,
         dlp_gemm_rowvar_f32_fallback_bf16bf16f32of32(
             m, n, k, a, rs_a, cs_a, mtag_a, b, rs_b, cs_b, mtag_b, c, rs_c,
             cs_c, alpha, beta, rntm, thread, lcntx, post_op_list, c_downscale);
-    } else {
-        dlp_gemm_rowvar_avx512bf16_bf16bf16f32of32(
-            m, n, k, a, rs_a, cs_a, mtag_a, b, rs_b, cs_b, mtag_b, c, rs_c,
-            cs_c, alpha, beta, rntm, thread, lcntx, post_op_list, c_downscale);
+        return;
     }
+
+#ifdef DLP_KERNELS_ZEN4
+    // Handle using DLP_GEMV when m or/and n equal to 1
+    // The avx512 check will be removed when avx2 kernels added in future
+    if ((n == 1) || (m == 1)) {
+        dlp_gemv_rowvar_avx512bf16_impl(m, n, k, a, sizeof(bfloat16), rs_a,
+                                        cs_a, mtag_a, b, rs_b, cs_b, mtag_b, c,
+                                        rs_c, cs_c, alpha, beta, thread, lcntx,
+                                        post_op_list, c_downscale);
+        return;
+    }
+#endif
+
+    dlp_gemm_rowvar_avx512bf16_impl(
+        m, n, k, a, sizeof(bfloat16), rs_a, cs_a, mtag_a, b, rs_b, cs_b, mtag_b,
+        c, rs_c, cs_c, alpha, beta, thread, lcntx, post_op_list, c_downscale);
 }

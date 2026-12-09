@@ -17,6 +17,7 @@
 # API -> entry map (single GEMM):
 #   f32f32f32of32 ................ api_smoke_f32_all_postops
 #   f32f16f32of32 ................ api_smoke_f32f16
+#   f32bf16f32of32 ............... api_smoke_f32bf16
 #   bf16bf16f32of32 / obf16 ...... api_smoke_bf16
 #   f16f16f16of16 / of32 ......... api_smoke_fp16
 #   u8s8s32o{s32,s8,f32,bf16,u8} . api_smoke_u8s8_all_outputs
@@ -118,6 +119,65 @@ gemm_tests:
     tolerances:
       relative: 1.0e-1
       absolute: 1.0e-1
+
+  # --------------------------------------------------------------------------
+  # f32 x bf16 -> f32 (aocl_gemm_f32bf16f32of32): f32 activation rounded to
+  # bf16 in-kernel (round-to-nearest-even), bf16 weight. Only row-major,
+  # non-transposed, unpacked A is supported. Covers GEMM (fringe m/n), GEMV
+  # M=1 and N=1 (incl. m=1, transposed B, k >= 256), plain and reordered B,
+  # with a Bias -> RELU chain.
+  #
+  # Compared exactly (zero tolerance). B cycles through powers of two, so
+  # every product of a rounded A value and B is exact, a multiple of 2^-10,
+  # and |sum| < 2^12 at k = 300: all partial sums are exact in f32 in any
+  # accumulation order, and the bias is added once on both sides. Any
+  # rounding of A other than RNE changes C. B's cycle length (7) is coprime
+  # with n and k, so B varies along both dimensions in either storage order
+  # and a wrong B element (transB, pack/reorder layout) changes C as well.
+  # A values (cycled) and their bf16 RNE results:
+  #    1.006       ->  1.0078125   nearest, rounds up    (truncation: 1.0)
+  #    1.00390625  ->  1.0         tie, to even (down)
+  #    1.01171875  ->  1.015625    tie, to even (up)     (truncation: 1.0078125)
+  #    2.0078125   ->  2.0         tie, to even (down), exponent 1
+  #    3.0234375   ->  3.03125     tie, to even (up), exponent 1
+  #   -1.006       -> -1.0078125   nearest, negative     (truncation: -1.0)
+  # The set is deliberately unbalanced: with each value also present negated, a
+  # row holding whole cycles would cancel any sign-symmetric rounding error
+  # (truncation, round-half-away) and hide it.
+  # --------------------------------------------------------------------------
+  - name: "api_smoke_f32bf16"
+    a_type: ["f32"]
+    b_type: ["bf16"]
+    c_type: ["f32"]
+    acc_type: ["f32"]
+    storage_format: ["row-major"]
+    transA: [false]
+    transB: [false, true]
+    m: [1, 37]
+    n: [1, 45]
+    k: [33, 300]
+    alpha: [1.0]
+    beta: [0.0]
+    mtagA: ["none"]
+    mtagB: ["none", "reorder"]
+    fill_pattern:
+      - apply_matrix: ["A"]
+        type: "static"
+        values: [1.006, 1.00390625, 1.01171875, 2.0078125, 3.0234375, -1.006]
+      - apply_matrix: ["B"]
+        type: "static"
+        values: [1.0, 0.5, 2.0, -1.0, 0.25, -0.5, 4.0]
+    tolerances:
+      relative: 0.0
+      absolute: 0.0
+    post_operations:
+      cartesian: false
+      operations:
+        - type: "Bias"
+          params:
+            bias_type: ["f32"]
+            bias_dim: ["n"]
+        - type: "Elementwise-RELU"
 
   # --------------------------------------------------------------------------
   # bf16 x bf16 -> f32 / bf16 (aocl_gemm_bf16bf16f32of32 / obf16),

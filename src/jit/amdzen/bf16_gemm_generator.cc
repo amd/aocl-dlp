@@ -97,9 +97,10 @@ jitGEMMBF16<KType>::initializeParameters(bool addIrLoop)
     mov(regRsB, ptr[stackPtr + offsetof(dlp::kernels::gemmParams, rsB)]);
     mov(regRsC, ptr[stackPtr + offsetof(dlp::kernels::gemmParams, rsC)]);
 
-    // Scale strides for BF16 (2 bytes) and F32 (4 bytes)
-    lea(regRsA, ptr[regRsA * sizeof(int16_t)]); // BF16 stride
-    lea(regCsA, ptr[regCsA * sizeof(int16_t)]); // BF16 stride
+    // Scale strides for BF16 (2 bytes) and F32 (4 bytes). A is BF16 unless
+    // the kernel was generated for an F32 A.
+    lea(regRsA, ptr[regRsA * aElemBytes]);
+    lea(regCsA, ptr[regCsA * aElemBytes]);
     lea(regRsB, ptr[regRsB * sizeof(int16_t)]); // BF16 stride
     lea(regRsC, ptr[regRsC * sizeof(float)]);   // F32 stride
 
@@ -127,7 +128,26 @@ dlp::jit::jitGeneratorError
 jitGEMMBF16<KType>::BroadcastABF16withB(bool isRemainder)
 {
     for (iter_t i = 0; i < MR; i++) {
-        if (isRemainder) {
+        if (aIsF32) {
+            Xbyak::Zmm aZmm(aRegIdx);
+            if (isRemainder) {
+                // The lone last element of an odd k: broadcast just that one
+                // F32 (nothing past the row is read), round the 16 copies to
+                // BF16 in the lower half, and zero-extend each to 32 bits so
+                // that it is paired with a zero.
+                Xbyak::Ymm aYmm(aRegIdx);
+                vbroadcastss(aZmm, ptr[regTmpAptr]);
+                vcvtneps2bf16(aYmm, aZmm);
+                vpmovzxwd(aZmm, aYmm);
+            } else {
+                // Broadcast the k-pair (2 F32, exactly 8 bytes) across the
+                // register and round it to BF16 with the register as both
+                // sources: each source yields 8 BF16 pairs, one in the lower
+                // half and one in the upper, i.e. the pair broadcast 16 times.
+                vbroadcastsd(aZmm, ptr[regTmpAptr]);
+                vcvtne2ps2bf16(aZmm, aZmm, aZmm);
+            }
+        } else if (isRemainder) {
             vpbroadcastw(RegType(aRegIdx), ptr[regTmpAptr]);
         } else {
             vpbroadcastd(RegType(aRegIdx), ptr[regTmpAptr]);
@@ -728,7 +748,7 @@ jitGEMMBF16<KType>::generateIrLoop(utils::generatorParams& params)
     if (params.mLoop) {
         // Update A pointer
         mov(regTmp1, ptr[stackPtr + offsetof(dlp::kernels::gemmParams, psA)]);
-        lea(regTmp1, ptr[regTmp1 * sizeof(int16_t)]); // BF16 size
+        lea(regTmp1, ptr[regTmp1 * aElemBytes]); // size of an A element
         imul(regTmp1, regTmp1, MR);
         lea(regAPtr, ptr[regAPtr + regTmp1]);
 
@@ -779,6 +799,8 @@ jitGEMMBF16<KType>::generateKernel(utils::generatorParams& params)
     PREFETCH_C_DIST = params.PREFETCH_C_DIST;
     useMask         = params.useMask;
     c_downscale     = params.c_downscale;
+    aIsF32          = params.aIsF32;
+    aElemBytes      = aIsF32 ? sizeof(float) : sizeof(int16_t);
 
     RETURN_IF_ERROR(allocateReg());
 

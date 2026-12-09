@@ -95,6 +95,11 @@ DLP_GEMM_5LOOP_UNIFIED(float16, float16, float16, float16, f16f16f16of16,
 DLP_GEMM_5LOOP_UNIFIED(float, float16, float, float, f32f16f32of32,
                        /* mutable */);
 
+// F32×BF16→F32 mixed-precision variant (A=F32, B=BF16, C=F32). Runs the BF16
+// 5-loop; the microkernel rounds A to BF16 as it reads it.
+DLP_GEMM_5LOOP_UNIFIED(float, bfloat16, float, float, f32bf16f32of32,
+                       /* mutable */);
+
 // MP variant (const rs_b/cs_b/mtag_b)
 DLP_GEMM_5LOOP_UNIFIED(bfloat16, int8_t, float, float, bf16s4f32of32, const);
 DLP_GEMM_5LOOP_UNIFIED(bfloat16, uint8_t, float, float, bf16u4f32of32, const);
@@ -123,18 +128,6 @@ DLP_GEMM_5LOOP_UNIFIED(float, int8_t, int32_t, int32_t, f32s8s32os32, const);
 
 DLP_GEMM_5LOOP_F32_FALLBACK(bfloat16, bfloat16, float, bf16bf16f32of32);
 
-#define DLP_GEMM_5LOOP_AVX512BF16(A_type, B_type, C_type, LP_SFX)              \
-    void dlp_gemm_rowvar_avx512bf16_##LP_SFX(                                  \
-        const md_t m, const md_t n, const md_t k, const A_type* a,             \
-        const md_t rs_a, const md_t cs_a, const AOCL_DLP_MEMORY_TAG mtag_a,    \
-        const B_type* b, md_t rs_b, md_t cs_b, AOCL_DLP_MEMORY_TAG mtag_b,     \
-        C_type* c, const md_t rs_c, const md_t cs_c, const C_type alpha,       \
-        const C_type beta, dlp_rntm_t* rntm, dlp_gemm_thrinfo_t* thread,       \
-        dlp_gemm_cntx_t* lcntx, dlp_gemm_post_op* post_op_list,                \
-        DLP_TYPE c_downscale)
-
-DLP_GEMM_5LOOP_AVX512BF16(bfloat16, bfloat16, float, bf16bf16f32of32);
-
 #define DLP_GEMV_TINY(A_type, B_type, C_type, LP_SFX)                          \
     void dlp_gemv_rowvar_tiny_##LP_SFX(                                        \
         const md_t m, const md_t n, const md_t k, const A_type* a,             \
@@ -160,7 +153,6 @@ DLP_GEMV_TINY(float, float16, float, f32f16f32of32);
         dlp_gemm_post_op* post_op_list, DLP_TYPE c_downscale)
 
 DLP_GEMV(float, float, float, f32f32f32of32);
-DLP_GEMV(bfloat16, bfloat16, float, bf16bf16f32of32);
 DLP_GEMV(uint8_t, int8_t, int32_t, u8s8s32os32);
 DLP_GEMV(int8_t, int8_t, int32_t, s8s8s32os32);
 DLP_GEMV(float16, float16, float16, f16f16f16of16);

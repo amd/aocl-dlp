@@ -72,6 +72,10 @@ GEN_DLP_GEMM_OPENMP_DECORATOR_FN_DECL(
 GEN_DLP_GEMM_OPENMP_DECORATOR_FN_DECL(
     float, float16, float, float, f32f16f32of32)
 
+// F32×BF16→F32 mixed-precision variant
+GEN_DLP_GEMM_OPENMP_DECORATOR_FN_DECL(
+    float, bfloat16, float, float, f32bf16f32of32)
+
 // MP, GRP, Q variants (mutable mtag_b)
 GEN_DLP_GEMM_OPENMP_DECORATOR_FN_DECL(
     bfloat16, int8_t, float, float, bf16s4f32of32)
@@ -201,6 +205,9 @@ GEN_DLP_GEMM_DECORATOR_FN_DECL(
 
 // F32×FP16→F32 mixed-precision variant
 GEN_DLP_GEMM_DECORATOR_FN_DECL(float, float16, float, float, f32f16f32of32)
+
+// F32×BF16→F32 mixed-precision variant
+GEN_DLP_GEMM_DECORATOR_FN_DECL(float, bfloat16, float, float, f32bf16f32of32)
 
 // MP, GRP, Q variants (mutable mtag_b)
 GEN_DLP_GEMM_DECORATOR_FN_DECL(bfloat16, int8_t, float, float, bf16s4f32of32)

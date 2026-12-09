@@ -1267,12 +1267,30 @@ jitAmdZenFP32::executeKernelRD(dlp::kernels::kernelParams* _params)
 
 // BF16 JIT Generator
 jitAmdZenBF16::jitAmdZenBF16()
-    : mKernelDatatypes({ dlp::kernel_frame::kernelDatatype::bf16bf16f32of32,
-                         dlp::kernel_frame::kernelDatatype::bf16bf16f32obf16 })
-    , mIsaFeaturesRequired{ dlp::cpu_utils::isaFeature::avx2 }
+    : jitAmdZenBF16({ dlp::kernel_frame::kernelDatatype::bf16bf16f32of32,
+                      dlp::kernel_frame::kernelDatatype::bf16bf16f32obf16 },
+                    { dlp::cpu_utils::isaFeature::avx2 },
+                    false)
+{
+}
+
+jitAmdZenBF16::jitAmdZenBF16(
+    std::vector<dlp::kernel_frame::kernelDatatype> kernelDatatypes,
+    std::vector<dlp::cpu_utils::isaFeature>        isaFeaturesRequired,
+    bool                                           aIsF32)
+    : mKernelDatatypes(std::move(kernelDatatypes))
+    , mIsaFeaturesRequired(std::move(isaFeaturesRequired))
     , kType(utils::kernelInstrType::none)
     , numElemsPerReg(1) // Initializing with 1 to avoid div by zero
+    , mAIsF32(aIsF32)
     , f32JitGenerator(nullptr)
+{
+}
+
+jitAmdZenF32BF16::jitAmdZenF32BF16()
+    : jitAmdZenBF16({ dlp::kernel_frame::kernelDatatype::f32bf16f32of32 },
+                    { dlp::cpu_utils::isaFeature::avx512bf16 },
+                    true)
 {
 }
 
@@ -1296,6 +1314,16 @@ jitAmdZenBF16::generateAllKernels(const dlp::jit::gemmJitGeneratorContext& jI)
     K_UNROLL        = (jI.kI).k_unroll;
     PREFETCH_C_DIST = (jI.kI).prefetch_c_dist;
     c_downscale     = (jI.kI).c_downscale;
+
+    // An F32 A is only served by the AVX512-BF16 kernels, which round it to
+    // BF16 as they read it. The F32 reroute below reads A as BF16, so fail
+    // closed rather than hand back a kernel that would misread it.
+    if (mAIsF32
+        && ((jI.kI).kInstPref
+            != dlp::kernel_frame::kernelInstrPreference::
+                avx512_zmm_bf16_favour)) {
+        return dlp::jit::jitGeneratorError::notSupported;
+    }
 
     // Reroute to f32 JIT generator if kernel instruction preference is
     // avx2_ymm_favour (avx2), avx512_zmm_favour (no avx512_bf16 support)
@@ -1344,6 +1372,7 @@ jitAmdZenBF16::generateAllKernels(const dlp::jit::gemmJitGeneratorContext& jI)
             c_downscale, 0, 0, 0, 0, mtag_b, true, true, true, true,
             dlp::kernel_frame::storageFormat::rowMajor,
             (jI.kI).alphaScalingType, (jI.kI).betaScalingType, kType);
+        params.aIsF32 = mAIsF32;
 
         for (std::size_t ii = 0; ii < (jI.kI).kOpsArrSize; ++ii) {
             // Copy the kernelOps from the kernelInfo to params
@@ -1439,6 +1468,7 @@ jitAmdZenBF16::generateAllKernels(const dlp::jit::gemmJitGeneratorContext& jI)
             MR, 0, c_downscale, false, false, false, false,
             dlp::kernel_frame::storageFormat::rowMajor,
             (jI.kI).alphaScalingType, (jI.kI).betaScalingType, kType);
+        params.aIsF32 = mAIsF32;
 
         for (std::size_t ii = 0; ii < (jI.kI).kOpsArrSize; ++ii) {
             // Copy the kernelOps from the kernelInfo to params
@@ -1515,6 +1545,7 @@ jitAmdZenBF16::generateAllKernels(const dlp::jit::gemmJitGeneratorContext& jI)
         utils::generatorParams params(
             0, 0, K_UNROLL, PREFETCH_C_DIST, c_downscale, 0, false, false,
             false, (jI.kI).alphaScalingType, (jI.kI).betaScalingType, kType);
+        params.aIsF32 = mAIsF32;
 
         for (std::size_t ii = 0; ii < (jI.kI).kOpsArrSize; ++ii) {
             // Copy the kernelOps from the kernelInfo to params
@@ -1726,9 +1757,12 @@ jitAmdZenBF16::executeKernel(dlp::kernels::kernelParams* _params)
         }
         params->kLeft = kPadSize;
 
-        int16_t* aPtr = static_cast<int16_t*>(params->a);
-        int16_t* bPtr = static_cast<int16_t*>(params->b);
-        float*   cPtr = static_cast<float*>(params->c);
+        // A is BF16, or F32 when the kernels were generated for an F32 A; it
+        // is only ever advanced here, in units of its own element size.
+        const md_t aElemBytes = mAIsF32 ? sizeof(float) : sizeof(int16_t);
+        char*      aPtr       = static_cast<char*>(params->a);
+        int16_t*   bPtr       = static_cast<int16_t*>(params->b);
+        float*     cPtr       = static_cast<float*>(params->c);
         // Initialize pointers to A and B
         float* c_jr = cPtr;
 
@@ -1758,8 +1792,8 @@ jitAmdZenBF16::executeKernel(dlp::kernels::kernelParams* _params)
 
                 DLP_JIT_DEBUG_HELPER_BREAK(reinterpret_cast<void*>(kernel));
                 kernel(params);
-                (params->a) =
-                    (int16_t*)(params->a) + MR * mFullPieces * params->psA;
+                (params->a) = (char*)(params->a)
+                              + aElemBytes * MR * mFullPieces * params->psA;
                 (params->c) =
                     (float*)(params->c) + MR * mFullPieces * params->rsC;
             }
@@ -1797,8 +1831,8 @@ jitAmdZenBF16::executeKernel(dlp::kernels::kernelParams* _params)
 
                 DLP_JIT_DEBUG_HELPER_BREAK(reinterpret_cast<void*>(kernel));
                 kernel(params);
-                (params->a) =
-                    (int16_t*)(params->a) + MR * mFullPieces * params->psA;
+                (params->a) = (char*)(params->a)
+                              + aElemBytes * MR * mFullPieces * params->psA;
                 (params->c) =
                     (float*)(params->c) + MR * mFullPieces * params->rsC;
             }
@@ -3869,6 +3903,8 @@ jitAmdZenF32FP16::executeKernel(dlp::kernels::kernelParams* _params)
 
 DLP_REGISTER_STATIC_GEMM_JIT_GENERATOR(jitAmdZenFP32, "dlp_amdzen_jit");
 DLP_REGISTER_STATIC_GEMM_JIT_GENERATOR(jitAmdZenBF16, "dlp_amdzen_jit");
+DLP_REGISTER_STATIC_GEMM_JIT_GENERATOR(jitAmdZenF32BF16,
+                                       "dlp_amdzen_f32bf16_jit");
 DLP_REGISTER_STATIC_GEMM_JIT_GENERATOR(jitAmdZenU8S8, "dlp_amdzen_jit");
 DLP_REGISTER_STATIC_GEMM_JIT_GENERATOR(jitAmdZenS8, "dlp_amdzen_s8_jit");
 DLP_REGISTER_STATIC_GEMM_JIT_GENERATOR(jitAmdZenFP16, "dlp_amdzen_fp16_jit");

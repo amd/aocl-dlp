@@ -60,6 +60,7 @@ DLP_GEN_RECONCILE_PACKAB(bf16bf16f32of32)
 DLP_GEN_RECONCILE_PACKAB(s8s8s32o32)
 DLP_GEN_RECONCILE_PACKAB(f16f16f16of16)
 DLP_GEN_RECONCILE_PACKAB(f32f16f32of32)
+DLP_GEN_RECONCILE_PACKAB(f32bf16f32of32)
 DLP_GEN_RECONCILE_PACKAB(s8s8s32o32_sym_quant)
 DLP_GEN_RECONCILE_PACKAB(s8s4s32o32)
 DLP_GEN_RECONCILE_PACKAB(bf16s8s32os32)
@@ -1246,6 +1247,10 @@ GEN_DLP_GEMM_OPENMP_DECORATOR_UNIFIED(
 GEN_DLP_GEMM_OPENMP_DECORATOR_UNIFIED(
     float, float16, float, float, f32f16f32of32, f32f16f32of32)
 
+// F32×BF16→F32: the BF16 tile and B panel, so reuse BF16 threading/reconcile.
+GEN_DLP_GEMM_OPENMP_DECORATOR_UNIFIED(
+    float, bfloat16, float, float, f32bf16f32of32, bf16bf16f32of32)
+
 // MP bf16s4/u4: reuse BF16 threading/reconcile; 5-loop owns mtag_b from
 // nibble_widen_site.
 GEN_DLP_GEMM_OPENMP_DECORATOR_UNIFIED(
@@ -1676,6 +1681,9 @@ GEN_DLP_GEMM_DECORATOR_UNIFIED(
 
 // F32×FP16→F32 mixed-precision variant
 GEN_DLP_GEMM_DECORATOR_UNIFIED(float, float16, float, float, f32f16f32of32)
+
+// F32×BF16→F32 mixed-precision variant
+GEN_DLP_GEMM_DECORATOR_UNIFIED(float, bfloat16, float, float, f32bf16f32of32)
 
 // MP variant (pre-ops + post-ops; 5-loop owns mtag_b from nibble_widen_site)
 GEN_DLP_GEMM_DECORATOR_UNIFIED(bfloat16, int8_t, float, float, bf16s4f32of32)

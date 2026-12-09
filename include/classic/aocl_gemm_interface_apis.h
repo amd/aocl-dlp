@@ -1208,6 +1208,43 @@ aocl_gemm_bf16s8s32obf16(const char      order,
                          dlp_metadata_t* metadata);
 
 /**
+ * @brief F32xBF16->F32 mixed-precision GEMM: C = alpha * A * B + beta * C
+ *
+ * A is F32, B is BF16, C is F32. Accumulation is in F32.
+ *
+ * The product is computed with the BF16 dot-product instruction (VDPBF16PS):
+ * A is rounded to BF16 (round-to-nearest-even) as it is read, so the result
+ * is that of @ref aocl_gemm_bf16bf16f32of32 on an A rounded to BF16 up front.
+ * B uses the BF16 packing format, so a B reordered with
+ * @ref aocl_reorder_bf16bf16f32of32 can be passed with mem_format_b = 'r'.
+ *
+ * Limitations: row-major storage only, A must not be transposed and must be
+ * unpacked (mem_format_a = 'n'), and the configured architecture must support
+ * AVX512-BF16. Calls outside these report DLP_CLSC_NOT_SUPPORTED through
+ * @p metadata.
+ *
+ * Refer to @ref aocl_gemm_bf16bf16f32of32 for info on parameters.
+ */
+DLP_CLASSIC_EXPORT void
+aocl_gemm_f32bf16f32of32(const char      order,
+                         const char      transa,
+                         const char      transb,
+                         const md_t      m,
+                         const md_t      n,
+                         const md_t      k,
+                         const float     alpha,
+                         const float*    a,
+                         const md_t      lda,
+                         const char      mem_format_a,
+                         const bfloat16* b,
+                         const md_t      ldb,
+                         const char      mem_format_b,
+                         const float     beta,
+                         float*          c,
+                         const md_t      ldc,
+                         dlp_metadata_t* metadata);
+
+/**
  * @brief F32xFP16->F32 mixed-precision GEMM: C = alpha * A * B + beta * C
  *
  * A is F32, B is FP16, C is F32. Accumulation is in F32.

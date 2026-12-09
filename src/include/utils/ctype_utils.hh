@@ -110,6 +110,9 @@ getStorageDtFromDlpKernelDatatype(dlp::kernel_frame::kernelDatatype kDtype)
         case dlp::kernel_frame::kernelDatatype::f32f16f32of32:
             retType = dlp::kernel_frame::DataType::f32;
             break;
+        case dlp::kernel_frame::kernelDatatype::f32bf16f32of32:
+            retType = dlp::kernel_frame::DataType::f32;
+            break;
         case dlp::kernel_frame::kernelDatatype::s8s8s32os8:
         case dlp::kernel_frame::kernelDatatype::s8s8s32ou8:
         case dlp::kernel_frame::kernelDatatype::s8s8s32os32:

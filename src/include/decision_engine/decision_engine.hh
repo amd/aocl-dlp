@@ -80,6 +80,12 @@ class decisionEngine
             kernel_frame::kernelDatatype::bf16bf16f32obf16);
         backends[kTypeIdx][bf16obf16DtIdx] = new gemmBF16DEBackend;
 
+        // F32xBF16->F32 runs the BF16 microkernel on the BF16 tile, so it
+        // takes the BF16 decision engine.
+        auto f32bf16of32DtIdx = utils::getUnderlyingValueOfEnum(
+            kernel_frame::kernelDatatype::f32bf16f32of32);
+        backends[kTypeIdx][f32bf16of32DtIdx] = new gemmBF16DEBackend;
+
         // Support U8S8OS32 decision engine
         auto u8s8DtIdx = utils::getUnderlyingValueOfEnum(
             kernel_frame::kernelDatatype::u8s8s32os32);

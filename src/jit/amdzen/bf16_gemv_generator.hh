@@ -73,7 +73,13 @@ class jitBF16GEMVN1 : public Xbyak::CodeGenerator
     int xBaseIdx; // Starting index for x registers
     int accumBaseIdx; // Starting index for accumulation registers
     int tmpBaseIdx;   // Starting index for temporary registers
+    int cvtReg;       // Number of registers for the upper halves of F32 A loads
+    int cvtBaseIdx;   // Starting index for the conversion registers
     int maskBaseIdx;  // Starting index for mask registers
+
+    // A is stored as F32 and rounded to BF16 as it is loaded (f32bf16f32of32).
+    bool aIsF32     = false;
+    int  aElemBytes = sizeof(bfloat16); // Size of an element of A as stored
 
     Xbyak::Reg64 stackPtr;            // Stack frame pointer
     Xbyak::Reg64 regAptr, regTmpAptr; // Pointer to matrix A and its temp
@@ -234,6 +240,11 @@ class jitBF16GEMVM1 : public Xbyak::CodeGenerator
 
     // regIncK spilled to stack at [rsp + kIncKOffset] since frame
     // pointer mode reserves RBP, leaving only 12 temp registers.
+    // x (the single row of A) is stored as F32 and rounded to BF16 as it is
+    // broadcast (f32bf16f32of32).
+    bool aIsF32     = false;
+    int  xElemBytes = sizeof(bfloat16); // Size of an element of x as stored
+
     static constexpr int kIncKOffset = utils::winAbiStackLocalOffset(0);
     Xbyak::Opmask        mask_regs[utils::NUM_USABLE_MASKS];
 
@@ -302,6 +313,11 @@ class jitBF16GEMVM1 : public Xbyak::CodeGenerator
     dlp::jit::jitGeneratorError updateMask(int, int);
 
     dlp::jit::jitGeneratorError restoreMask(int, int);
+
+    // Broadcast a k-pair (or a single element) of x, rounding an F32 x to BF16
+    void broadcastX(int regIdx, int pairIdx, bool isSingle);
+    // Broadcast K_SUB_ITER consecutive k-pairs of x, one per x register
+    void broadcastXBlock();
 
     dlp::jit::jitGeneratorError computeKxnfringe();
 

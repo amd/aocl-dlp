@@ -73,6 +73,8 @@ jitBF16GEMVN1<KType>::initializeParameters(
     c_downscale           = params.c_downscale;
     storeHalfWidthResults = params.storeHalfWidthResults;
     yFormat               = params.yFormat; // Storage format of C matrix
+    aIsF32                = params.aIsF32;
+    aElemBytes            = aIsF32 ? sizeof(float) : sizeof(bfloat16);
     alphaScalingType      = params.alphaScalingType; // Type of alpha scaling
     betaScalingType       = params.betaScalingType;  // Type of beta scaling
 
@@ -97,8 +99,8 @@ jitBF16GEMVN1<KType>::initializeParameters(
     mov(regRsC, ptr[stackPtr + offsetof(dlp::kernels::gemvN1Params, rsC)]);
 
     // Scale strides by data type size
-    lea(regRsA, ptr[regRsA * sizeof(bfloat16)]);
-    lea(regCsA, ptr[regCsA * sizeof(bfloat16)]);
+    lea(regRsA, ptr[regRsA * aElemBytes]);
+    lea(regCsA, ptr[regCsA * aElemBytes]);
     lea(regRsC, ptr[regRsC * sizeof(float)]);
 }
 
@@ -149,6 +151,17 @@ jitBF16GEMVN1<KType>::allocateRegisters()
     xBaseIdx = tmpReg;
 
     maskBaseIdx = xBaseIdx;
+
+    // Conversion registers (cvtReg): an F32 A row load is two registers of
+    // F32, and the upper one is loaded into a register of its own before
+    // both are rounded to BF16 into the A load register. One per A load
+    // register, so the unrolled row loads do not share one; taken right
+    // after x.
+    cvtReg     = aIsF32 ? tmpReg : 0;
+    cvtBaseIdx = xBaseIdx + xReg;
+    if ((cvtBaseIdx + cvtReg) > accumBaseIdx) {
+        return dlp::jit::jitGeneratorError::badKernelInfo;
+    }
 
     // Check if we have enough registers
     if (maskBaseIdx >= accumBaseIdx) {
@@ -207,7 +220,28 @@ template<utils::kernelInstrType KType>
 dlp::jit::jitGeneratorError
 jitBF16GEMVN1<KType>::loadAValues(int aRegIdx, bool isFringe)
 {
-    if (isFringe) {
+    if (aIsF32) {
+        // One register of BF16 is two registers of F32: the upper 16 F32 are
+        // loaded into a conversion register, and a single VCVTNE2PS2BF16
+        // rounds both halves to BF16 (round-to-nearest-even), taking the
+        // lower 16 F32 as its second source, which fills the lower half of
+        // the result.
+        Xbyak::Zmm dst(tmpBaseIdx + aRegIdx);
+        Xbyak::Zmm hi(cvtBaseIdx + aRegIdx);
+        if (isFringe) {
+            // VCVTNE2PS2BF16 does not suppress faults on a masked memory
+            // operand, so both halves are brought in with zero-masked loads
+            // (which do) and nothing past k is touched. mask_regs[2] holds
+            // the upper half of the k-mask (see processMRBlock).
+            vmovups(dst | mask_regs[0] | T_z, ptr[regTmpAptr + regTmp1]);
+            vmovups(hi | mask_regs[2] | T_z,
+                    ptr[regTmpAptr + regTmp1 + RegBytes]);
+            vcvtne2ps2bf16(dst, hi, dst);
+        } else {
+            vmovups(hi, ptr[regTmpAptr + regTmp1 + RegBytes]);
+            vcvtne2ps2bf16(dst, hi, ptr[regTmpAptr + regTmp1]);
+        }
+    } else if (isFringe) {
         // Use zero-masking (T_z) to zero unmasked elements instead of
         // preserving garbage from previous kernel executions
         vmovdqu16(RegType(tmpBaseIdx + aRegIdx) | mask_regs[0] | T_z,
@@ -237,6 +271,13 @@ jitBF16GEMVN1<KType>::processMRBlock(int mSize, bool isFringe)
     int mLeft = mSize % 4;
     xor_(regTmp1, regTmp1);
     regInit(tmpBaseIdx, tmpReg);
+
+    // An F32 A is loaded half a register (16 elements) at a time, so the
+    // 32-bit k-mask is split: mask_regs[0] serves the lower half as is, and
+    // its upper 16 bits are moved down for the upper half.
+    if (isFringe && aIsF32) {
+        kshiftrd(mask_regs[2], mask_regs[0], simdWidthF32);
+    }
 
     // compute by unrolling loadA and DP in blocks of 4 rows at a time
     for (iter_t i = 0; i < mSize / 4; i++) {
@@ -1171,7 +1212,7 @@ jitBF16GEMVN1<KType>::generateKernel(utils::gemvN1GeneratorParams& params)
                     RETURN_IF_ERROR((loadXValues()));
                     RETURN_IF_ERROR((processMRBlock(MR)));
 
-                    add(regTmpYptr, RegBytes);
+                    add(regTmpYptr, simdWidthBF16 * aElemBytes);
                     mov(regTmpAptr, regTmpYptr);
                     add(regXptr, RegBytes);
 
@@ -1192,7 +1233,7 @@ jitBF16GEMVN1<KType>::generateKernel(utils::gemvN1GeneratorParams& params)
                         RETURN_IF_ERROR((loadXValues()));
                         RETURN_IF_ERROR((processMRBlock(MR / 2)));
 
-                        add(regTmpYptr, RegBytes);
+                        add(regTmpYptr, simdWidthBF16 * aElemBytes);
                         mov(regTmpAptr, regTmpYptr);
                         add(regXptr, RegBytes);
 
@@ -1233,7 +1274,7 @@ jitBF16GEMVN1<KType>::generateKernel(utils::gemvN1GeneratorParams& params)
                         RETURN_IF_ERROR((loadXValues()));
                         RETURN_IF_ERROR((processMRBlock(MR / 2)));
 
-                        add(regTmpYptr, RegBytes);
+                        add(regTmpYptr, simdWidthBF16 * aElemBytes);
                         mov(regTmpAptr, regTmpYptr);
                         add(regXptr, RegBytes);
 
@@ -1374,7 +1415,7 @@ jitBF16GEMVN1<KType>::generateKernel(utils::gemvN1GeneratorParams& params)
 
                 // Save current A pointer and update pointers for next k
                 // iteration
-                add(regTmpYptr, RegBytes);
+                add(regTmpYptr, simdWidthBF16 * aElemBytes);
                 mov(regTmpAptr, regTmpYptr);
                 add(regXptr, RegBytes); // Since X will be unit-strided (64
                                         // bytes for ZMM)
@@ -1495,6 +1536,8 @@ jitBF16GEMVM1<KType>::initializeParameters(utils::gemvM1GeneratorParams& params)
     alphaScalingType = params.alphaScalingType;
     betaScalingType  = params.betaScalingType;
     mtag_b           = params.mtag_b;
+    aIsF32           = params.aIsF32;
+    xElemBytes       = aIsF32 ? sizeof(float) : sizeof(bfloat16);
 
     c_downscale           = params.c_downscale;
     storeHalfWidthResults = params.storeHalfWidthResults;
@@ -1622,14 +1665,70 @@ jitBF16GEMVM1<KType>::maskLoadB(int regIdx, int maskIdx)
     return dlp::jit::jitGeneratorError::success;
 }
 
+// Broadcasts a k-pair of x (a single element when isSingle, for an odd k)
+// across the register. x is BF16, or F32 that is rounded to BF16 here: only
+// the elements used are loaded, so nothing is read past the end of x.
+template<utils::kernelInstrType KType>
+void
+jitBF16GEMVM1<KType>::broadcastX(int regIdx, int pairIdx, bool isSingle)
+{
+    const Xbyak::Address src = ptr[regXptr + 2 * pairIdx * xElemBytes];
+    if (aIsF32) {
+        Xbyak::Zmm xZmm(regIdx);
+        if (isSingle) {
+            // Broadcast the one F32, round the 16 copies to BF16 in the lower
+            // half, and zero-extend each to 32 bits so that it is paired with
+            // a zero.
+            Xbyak::Ymm xYmm(regIdx);
+            vbroadcastss(xZmm, src);
+            vcvtneps2bf16(xYmm, xZmm);
+            vpmovzxwd(xZmm, xYmm);
+        } else {
+            // Broadcast the pair (2 F32, exactly 8 bytes) across the register
+            // and round it to BF16 with the register as both sources: each
+            // source yields 8 BF16 pairs, one in the lower half and one in
+            // the upper, i.e. the pair broadcast 16 times.
+            vbroadcastsd(xZmm, src);
+            vcvtne2ps2bf16(xZmm, xZmm, xZmm);
+        }
+    } else if (isSingle) {
+        vpbroadcastw(RegType(regIdx), src);
+    } else {
+        vpbroadcastd(RegType(regIdx), src);
+    }
+}
+
+// Broadcasts K_SUB_ITER consecutive k-pairs of x, one per x register.
+template<utils::kernelInstrType KType>
+void
+jitBF16GEMVM1<KType>::broadcastXBlock()
+{
+    if (aIsF32 && (K_SUB_ITER == 4)) {
+        // The four pairs are eight F32 elements (exactly 32 bytes). Broadcast
+        // them to both halves of the register and round to BF16 with the
+        // register as both sources: every 128-bit lane then holds the four
+        // BF16 pairs, and one pair per register is picked within the lanes.
+        // One conversion serves all four registers. The first register is
+        // both the source and the last one written.
+        Xbyak::Zmm src(xBaseIdx);
+        vbroadcastf64x4(src, yword[regXptr]);
+        vcvtne2ps2bf16(src, src, src);
+        for (iter_t j = K_SUB_ITER - 1; j >= 0; j--) {
+            vpshufd(Xbyak::Zmm(xBaseIdx + j), src, 0x55 * j);
+        }
+        return;
+    }
+    // Any other unroll (or a BF16 x): one pair at a time.
+    for (iter_t j = 0; j < K_SUB_ITER; j++) {
+        broadcastX(xBaseIdx + j, j, false);
+    }
+}
+
 template<utils::kernelInstrType KType>
 dlp::jit::jitGeneratorError
 jitBF16GEMVM1<KType>::computeKxnfringe()
 {
-    for (iter_t j = 0; j < K_SUB_ITER; j++) {
-        vpbroadcastd(RegType(xBaseIdx + j),
-                     ptr[regXptr + 2 * j * sizeof(bfloat16)]);
-    }
+    broadcastXBlock();
 
     int n_iter = N_LEFT / simdWidth;
     int n_left = N_LEFT % simdWidth;
@@ -1657,12 +1756,9 @@ jitBF16GEMVM1<KType>::computeKxNR(bool nMask)
 {
     mov(regTmp2, regBptr);
     if (!nMask) {
-        for (iter_t i = 0; i < K_SUB_ITER; i += 1) {
-            // broadcast two values of x every time
-            // so 4 zmms are used broadcast 8 elements of Xptr(A)
-            vpbroadcastd(RegType(xBaseIdx + i),
-                         ptr[regXptr + 2 * i * sizeof(bfloat16)]);
-        }
+        // broadcast two values of x every time
+        // so 4 zmms are used broadcast 8 elements of Xptr(A)
+        broadcastXBlock();
         for (iter_t j = 0; j < K_SUB_ITER; j += 1) {
             for (iter_t i = 0; i < NR / simdWidth; i += 1) {
                 // load 32 elements of B
@@ -1684,11 +1780,7 @@ template<utils::kernelInstrType KType>
 dlp::jit::jitGeneratorError
 jitBF16GEMVM1<KType>::compute1xnfringe(bool kIsOdd)
 {
-    if (kIsOdd) {
-        vpbroadcastw(RegType(xBaseIdx), ptr[regXptr]);
-    } else {
-        vpbroadcastd(RegType(xBaseIdx), ptr[regXptr]);
-    }
+    broadcastX(xBaseIdx, 0, kIsOdd);
 
     int n_iter = N_LEFT / simdWidth;
     int n_left = N_LEFT % simdWidth;
@@ -1716,11 +1808,7 @@ jitBF16GEMVM1<KType>::compute1xNR(bool kIsOdd, bool nMask)
 
     if (!nMask) {
 
-        if (kIsOdd) {
-            vpbroadcastw(RegType(xBaseIdx), ptr[regXptr]);
-        } else {
-            vpbroadcastd(RegType(xBaseIdx), ptr[regXptr]);
-        }
+        broadcastX(xBaseIdx, 0, kIsOdd);
 
         for (iter_t i = 0; i < NR / simdWidth; i += 1) {
             vmovdqu16(RegType(bBaseIdx + i),
@@ -1768,7 +1856,7 @@ jitBF16GEMVM1<KType>::loopKSubIter(bool kfringe, bool nfringe)
 
         // Update the pointers for next k iteration
         // A moved by k*2 bf16 elemnents
-        lea(regXptr, ptr[regXptr + K_SUB_ITER * 2 * sizeof(bfloat16)]);
+        lea(regXptr, ptr[regXptr + K_SUB_ITER * 2 * xElemBytes]);
         // B moved by 8 rows
         lea(regBptr, ptr[regBptr + regRsB * K_SUB_ITER]);
 
@@ -1788,7 +1876,7 @@ jitBF16GEMVM1<KType>::loopKSubIter(bool kfringe, bool nfringe)
 
         // Update the pointers for next k iteration
         // A moved by 2 bf16 elemnents
-        lea(regXptr, ptr[regXptr + 2 * sizeof(bfloat16)]);
+        lea(regXptr, ptr[regXptr + 2 * xElemBytes]);
         // B moved by 2 rows
         lea(regBptr, ptr[regBptr + regRsB]);
 
@@ -1812,7 +1900,7 @@ jitBF16GEMVM1<KType>::loopKSubIter(bool kfringe, bool nfringe)
         computeKxNR(nfringe);
 
         // Update the pointers for next k iteration
-        lea(regXptr, ptr[regXptr + K_SUB_ITER * 2 * sizeof(bfloat16)]);
+        lea(regXptr, ptr[regXptr + K_SUB_ITER * 2 * xElemBytes]);
         lea(regBptr, ptr[regBptr + regRsB * K_SUB_ITER]);
 
         sub(regKSubIter, 1);
@@ -1830,7 +1918,7 @@ jitBF16GEMVM1<KType>::loopKSubIter(bool kfringe, bool nfringe)
         compute1xNR(false, nfringe);
 
         // Update the pointers for next k iteration
-        lea(regXptr, ptr[regXptr + 2 * sizeof(bfloat16)]);
+        lea(regXptr, ptr[regXptr + 2 * xElemBytes]);
         lea(regBptr, ptr[regBptr + regRsB]);
 
         sub(regKSubIter, 1);
