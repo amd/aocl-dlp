@@ -1426,6 +1426,329 @@ TEST_F(ArgParserTest, HelpDocumentsBenchMinTimeOverrides)
 }
 
 // ============================================================================
+// REORDER-REF YAML PARSER TESTS
+// ============================================================================
+
+#include "framework/utils/reorder_ref_yaml.hh"
+
+#include <stdexcept>
+
+using dlp::testing::utils::loadReorderRefCasesFromString;
+using dlp::testing::utils::ReorderRefCase;
+
+namespace {
+
+// Builds a single-set, single-case reorder_ref_tests YAML document with
+// `dtype_entry` (a YAML flow-map, e.g. "{ name: f32, k_factor: 1 }") as the
+// lone dtypes entry, so each test below varies only the field under test.
+std::string
+reorderRefYamlWithDtype(const std::string& dtype_entry)
+{
+    return "reorder_ref_tests:\n"
+           "  - name: unit_test\n"
+           "    orders: [r]\n"
+           "    trans: \"n\"\n"
+           "    k: [32]\n"
+           "    n: [32]\n"
+           "    max_elems: 10000\n"
+           "    col_major_max_elems: 10000\n"
+           "    nr: [16]\n"
+           "    nc_mul: [1]\n"
+           "    kc: [512]\n"
+           "    dtypes:\n"
+           "      - "
+           + dtype_entry + "\n";
+}
+
+std::string
+reorderRefYamlReplacing(const std::string& from, const std::string& to)
+{
+    auto       yaml     = reorderRefYamlWithDtype("{ name: f32, k_factor: 1 }");
+    const auto position = yaml.find(from);
+    if (position == std::string::npos) {
+        throw std::logic_error("YAML test fixture does not contain: " + from);
+    }
+    yaml.replace(position, from.size(), to);
+    return yaml;
+}
+
+void
+expectReorderRefYamlError(const std::string& yaml, const std::string& detail)
+{
+    try {
+        loadReorderRefCasesFromString(yaml, 24, "invalid-schema.yaml");
+        ADD_FAILURE() << "expected invalid schema to throw";
+    } catch (const std::runtime_error& e) {
+        const std::string message = e.what();
+        EXPECT_NE(message.find(detail), std::string::npos) << message;
+        EXPECT_NE(message.find("invalid-schema.yaml"), std::string::npos)
+            << message;
+    }
+}
+
+} // namespace
+
+TEST(ReorderRefYamlTest, DefaultConstructedCaseIsInitialized)
+{
+    const ReorderRefCase c;
+    EXPECT_TRUE(c.set.empty());
+    EXPECT_TRUE(c.dtype.empty());
+    EXPECT_EQ(c.order, '\0');
+    EXPECT_EQ(c.trans, '\0');
+    EXPECT_EQ(c.k, 0);
+    EXPECT_EQ(c.n, 0);
+    EXPECT_EQ(c.min_nr, 0);
+    EXPECT_EQ(c.k_factor, 0);
+    EXPECT_TRUE(c.blocks.empty());
+}
+
+TEST(ReorderRefYamlTest, ReportsSourceForMissingTests)
+{
+    try {
+        loadReorderRefCasesFromString("{}", 8, "missing-tests");
+        ADD_FAILURE() << "expected missing reorder_ref_tests to throw";
+    } catch (const std::runtime_error& e) {
+        EXPECT_EQ(std::string(e.what()),
+                  "reorder_ref_tests missing in missing-tests");
+    }
+}
+
+// An f32 entry that sets min_nr explicitly must be rejected: f32's pack-B
+// tile width is ISA-dependent (AVX2 YMM=8, AVX-512 ZMM=16), so a YAML value
+// can silently diverge from what reorder/unreorder actually use. Without
+// this test, removing the guard would still leave every round-trip case in
+// reorder_ref_coverage.yaml passing, since that file never sets f32 min_nr.
+TEST(ReorderRefYamlTest, RejectsExplicitF32MinNr)
+{
+    const std::string yaml =
+        reorderRefYamlWithDtype("{ name: f32, min_nr: 8, k_factor: 1 }");
+
+    // Any yaml-cpp parse failure is also a std::runtime_error, so assert on
+    // the specific guard message rather than just the exception type; that
+    // way this test stays red if the f32 min_nr check itself regresses,
+    // even on a broken fixture.
+    try {
+        loadReorderRefCasesFromString(yaml, 24, "explicit-f32-min-nr");
+        ADD_FAILURE() << "expected loadReorderRefCasesFromString to throw";
+    } catch (const std::runtime_error& e) {
+        EXPECT_NE(std::string(e.what()).find("must not set min_nr"),
+                  std::string::npos)
+            << e.what();
+        EXPECT_NE(std::string(e.what()).find("explicit-f32-min-nr"),
+                  std::string::npos);
+    }
+}
+
+// When YAML omits f32 min_nr, the loader must preserve the caller's value.
+// The sentinel 24 differs from both runtime SIMD widths (8 and 16), so a
+// loader that ignores its argument and hard-codes either width will fail.
+TEST(ReorderRefYamlTest, UsesCallerSuppliedF32MinNrWhenOmitted)
+{
+    const std::string yaml =
+        reorderRefYamlWithDtype("{ name: f32, k_factor: 1 }");
+
+    std::vector<ReorderRefCase> cases;
+    EXPECT_NO_THROW(
+        cases = loadReorderRefCasesFromString(yaml, 24, "omitted-f32-min-nr"));
+    ASSERT_EQ(cases.size(), 1u);
+    EXPECT_EQ(cases[0].dtype, "f32");
+    EXPECT_EQ(cases[0].min_nr, 24);
+}
+
+// Non-f32 dtypes are unaffected by the f32-specific guard: their min_nr is
+// read from YAML verbatim.
+TEST(ReorderRefYamlTest, AcceptsExplicitNonF32MinNr)
+{
+    const std::string yaml =
+        reorderRefYamlWithDtype("{ name: bf16, min_nr: 16, k_factor: 2 }");
+
+    std::vector<ReorderRefCase> cases;
+    EXPECT_NO_THROW(cases = loadReorderRefCasesFromString(
+                        yaml, 24, "explicit-bf16-min-nr"));
+    ASSERT_EQ(cases.size(), 1u);
+    EXPECT_EQ(cases[0].dtype, "bf16");
+    EXPECT_EQ(cases[0].min_nr, 16);
+}
+
+TEST(ReorderRefYamlTest, RejectsNonPositiveNonF32MinNr)
+{
+    for (const std::string dtype : { "bf16", "s8", "u8s8", "fp16" }) {
+        for (const std::string value : { "0", "-1" }) {
+            SCOPED_TRACE(dtype + " min_nr=" + value);
+            expectReorderRefYamlError(
+                reorderRefYamlWithDtype("{ name: " + dtype + ", min_nr: "
+                                        + value + ", k_factor: 1 }"),
+                "set 'unit_test': dtype '" + dtype + "' min_nr must be >= 1");
+        }
+    }
+}
+
+TEST(ReorderRefYamlTest, RejectsNonPositiveKFactor)
+{
+    for (const std::string dtype : { "f32", "bf16", "s8", "u8s8", "fp16" }) {
+        for (const std::string value : { "0", "-1" }) {
+            SCOPED_TRACE(dtype + " k_factor=" + value);
+            const auto entry = "{ name: " + dtype + ", k_factor: " + value
+                               + (dtype == "f32" ? " }" : ", min_nr: 16 }");
+            expectReorderRefYamlError(reorderRefYamlWithDtype(entry),
+                                      "set 'unit_test': dtype '" + dtype
+                                          + "' k_factor must be >= 1");
+        }
+    }
+}
+
+TEST(ReorderRefYamlTest, RejectsNonPositiveCallerF32MinNr)
+{
+    const auto yaml = reorderRefYamlWithDtype("{ name: f32, k_factor: 1 }");
+    for (const md_t min_nr : { 0, -1 }) {
+        SCOPED_TRACE(min_nr);
+        try {
+            loadReorderRefCasesFromString(yaml, min_nr, "caller-min-nr");
+            ADD_FAILURE() << "expected non-positive caller min_nr to throw";
+        } catch (const std::runtime_error& e) {
+            EXPECT_EQ(std::string(e.what()),
+                      "reorder_ref_tests set 'unit_test': dtype 'f32' "
+                      "min_nr must be >= 1 (caller-min-nr)");
+        }
+    }
+}
+
+TEST(ReorderRefYamlTest, AcceptsPositiveMinNrAndKFactorBoundary)
+{
+    for (const std::string dtype : { "f32", "bf16", "s8", "u8s8", "fp16" }) {
+        SCOPED_TRACE(dtype);
+        const auto entry = "{ name: " + dtype + ", k_factor: 1"
+                           + (dtype == "f32" ? " }" : ", min_nr: 1 }");
+        const auto cases = loadReorderRefCasesFromString(
+            reorderRefYamlWithDtype(entry), 1, "positive-boundary");
+        ASSERT_EQ(cases.size(), 1u);
+        EXPECT_EQ(cases[0].min_nr, 1);
+        EXPECT_EQ(cases[0].k_factor, 1);
+    }
+}
+
+TEST(ReorderRefYamlTest, ReportsContextForMissingNonF32MinNr)
+{
+    for (const std::string dtype : { "bf16", "s8", "u8s8", "fp16" }) {
+        SCOPED_TRACE(dtype);
+        const auto yaml =
+            reorderRefYamlWithDtype("{ name: " + dtype + ", k_factor: 1 }");
+        try {
+            loadReorderRefCasesFromString(yaml, 24, "missing-min-nr.yaml");
+            ADD_FAILURE() << "expected missing non-f32 min_nr to throw";
+        } catch (const std::runtime_error& e) {
+            EXPECT_EQ(
+                std::string(e.what()),
+                "reorder_ref_tests set 'unit_test': dtype '" + dtype
+                    + "' is missing required min_nr (missing-min-nr.yaml)");
+        }
+    }
+}
+
+TEST(ReorderRefYamlTest, AcceptsFlagsCaseInsensitively)
+{
+    for (char order : std::string("rRcC")) {
+        for (char trans : std::string("nNtT")) {
+            SCOPED_TRACE(std::string() + order + trans);
+            auto yaml = reorderRefYamlReplacing(
+                "orders: [r]", std::string("orders: [") + order + "]");
+            const auto position = yaml.find("trans: \"n\"");
+            ASSERT_NE(position, std::string::npos);
+            yaml.replace(position, std::string("trans: \"n\"").size(),
+                         std::string("trans: \"") + trans + "\"");
+            const auto cases =
+                loadReorderRefCasesFromString(yaml, 24, "valid-flags");
+            ASSERT_EQ(cases.size(), 1u);
+            EXPECT_EQ(cases[0].order, order == 'r' || order == 'R' ? 'r' : 'c');
+            EXPECT_EQ(cases[0].trans, trans == 'n' || trans == 'N' ? 'n' : 't');
+        }
+    }
+}
+
+TEST(ReorderRefYamlTest, AppliesColumnCapToUppercaseOrder)
+{
+    auto       yaml = reorderRefYamlReplacing("orders: [r]", "orders: [R, C]");
+    const auto position = yaml.find("col_major_max_elems: 10000");
+    ASSERT_NE(position, std::string::npos);
+    yaml.replace(position, std::string("col_major_max_elems: 10000").size(),
+                 "col_major_max_elems: 1023");
+    const auto cases =
+        loadReorderRefCasesFromString(yaml, 24, "uppercase-column-cap");
+    ASSERT_EQ(cases.size(), 1u);
+    EXPECT_EQ(cases[0].order, 'r');
+}
+
+TEST(ReorderRefYamlTest, RejectsInvalidFlags)
+{
+    for (const std::string value :
+         { "\"\"", "x", "row", "nt", "null", "[]", "{}", "1" }) {
+        SCOPED_TRACE(value);
+        expectReorderRefYamlError(
+            reorderRefYamlReplacing("orders: [r]", "orders: [" + value + "]"),
+            "'orders' must be 'r' or 'c'");
+        expectReorderRefYamlError(
+            reorderRefYamlReplacing("trans: \"n\"", "trans: " + value),
+            "'trans' must be 'n' or 't'");
+    }
+}
+
+TEST(ReorderRefYamlTest, RejectsMissingEmptyOrNonSequenceLists)
+{
+    const std::vector<std::string> fields = {
+        "orders: [r]",
+        "k: [32]",
+        "n: [32]",
+        "nr: [16]",
+        "nc_mul: [1]",
+        "kc: [512]",
+        "dtypes:\n      - { name: f32, k_factor: 1 }"
+    };
+    for (const auto& field : fields) {
+        const auto key = field.substr(0, field.find(':'));
+        SCOPED_TRACE(key);
+        expectReorderRefYamlError(
+            reorderRefYamlReplacing(field, "typo_" + field),
+            "'" + key + "' must be a non-empty sequence");
+        for (const std::string value : { "[]", "null", "32", "{}" }) {
+            SCOPED_TRACE(value);
+            expectReorderRefYamlError(
+                reorderRefYamlReplacing(field, key + ": " + value),
+                "'" + key + "' must be a non-empty sequence");
+        }
+    }
+    expectReorderRefYamlError(
+        "reorder_ref_tests: []",
+        "'reorder_ref_tests' must be a non-empty sequence");
+}
+
+TEST(ReorderRefYamlTest, RejectsMissingRequiredScalars)
+{
+    expectReorderRefYamlError(
+        reorderRefYamlReplacing("name: unit_test", "typo_name: unit_test"),
+        "'name' must be a non-empty scalar");
+    expectReorderRefYamlError(
+        reorderRefYamlReplacing("name: f32", "typo_name: f32"),
+        "'name' must be a non-empty scalar");
+    expectReorderRefYamlError(
+        reorderRefYamlReplacing("k_factor: 1", "typo_k_factor: 1"),
+        "'k_factor' must be a non-empty scalar");
+}
+
+TEST(ReorderRefYamlTest, KeepsOptionalDefaults)
+{
+    auto yaml = reorderRefYamlReplacing("    trans: \"n\"\n", "");
+    for (const std::string line :
+         { "    max_elems: 10000\n", "    col_major_max_elems: 10000\n" }) {
+        const auto position = yaml.find(line);
+        ASSERT_NE(position, std::string::npos);
+        yaml.erase(position, line.size());
+    }
+    const auto cases = loadReorderRefCasesFromString(yaml, 24, "defaults");
+    ASSERT_EQ(cases.size(), 1u);
+    EXPECT_EQ(cases[0].trans, 'n');
+}
+
+// ============================================================================
 // MATRIX COMPARE TESTS
 // ============================================================================
 

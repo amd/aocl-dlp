@@ -34,45 +34,20 @@
  */
 
 #include "aocl_dlp.h"
+#include "framework/utils/reorder_ref_yaml.hh"
 #include "kernels/f32f32f32/dlp_gemm_pack_f32.h"
 #include "test_config.hh"
 
 #include <cstdint>
 #include <cstring>
 #include <gtest/gtest.h>
-#include <ostream>
-#include <stdexcept>
 #include <string>
 #include <vector>
-#include <yaml-cpp/yaml.h>
-
-namespace dlp_test {
-
-struct YamlCase
-{
-    std::string                      set;
-    std::string                      dtype;
-    char                             order;
-    char                             trans;
-    md_t                             k;
-    md_t                             n;
-    md_t                             min_nr;
-    md_t                             k_factor;
-    std::vector<dlp_gemm_blocking_t> blocks;
-};
-
-void
-PrintTo(const YamlCase& c, std::ostream* os)
-{
-    *os << c.set << " " << c.dtype << " k=" << c.k << " n=" << c.n
-        << " order=" << c.order << " trans=" << c.trans;
-}
-
-} // namespace dlp_test
 
 namespace {
 
-using dlp_test::YamlCase;
+using dlp::testing::utils::loadReorderRefCases;
+using dlp::testing::utils::ReorderRefCase;
 
 dlp_metadata_t
 fresh_metadata()
@@ -91,16 +66,6 @@ fill_pattern(T* buf, size_t elems)
         uint32_t b = (v >> 13) ^ (v >> 3);
         std::memcpy(&buf[i], &b, sizeof(T) < sizeof(b) ? sizeof(T) : sizeof(b));
     }
-}
-
-std::vector<md_t>
-as_md_list(const YAML::Node& node)
-{
-    std::vector<md_t> out;
-    for (const auto& v : node) {
-        out.push_back((md_t)v.as<int64_t>());
-    }
-    return out;
 }
 
 bool
@@ -206,86 +171,19 @@ round_trip_one(SizeFn                     size_fn,
     return true;
 }
 
-std::vector<YamlCase>
+std::vector<ReorderRefCase>
 load_yaml_cases()
 {
     const std::string path =
         std::string(TEST_CONFIG_DIR) + "/reorder_ref_coverage.yaml";
-    YAML::Node root = YAML::LoadFile(path);
-    YAML::Node sets = root["reorder_ref_tests"];
-    if (!sets || !sets.IsSequence()) {
-        throw std::runtime_error("reorder_ref_tests missing in " + path);
-    }
-
-    std::vector<YamlCase> out;
-    for (const auto& set : sets) {
-        const std::string name = set["name"].as<std::string>();
-        const char     trans = set["trans"] ? set["trans"].as<std::string>()[0]
-                                            : 'n';
-        const uint64_t max_elems =
-            set["max_elems"] ? set["max_elems"].as<uint64_t>() : 4000000ull;
-        const uint64_t col_cap = set["col_major_max_elems"]
-                                     ? set["col_major_max_elems"].as<uint64_t>()
-                                     : 65536ull;
-
-        std::vector<char> orders;
-        for (const auto& o : set["orders"]) {
-            orders.push_back(o.as<std::string>()[0]);
-        }
-
-        const std::vector<md_t> ks     = as_md_list(set["k"]);
-        const std::vector<md_t> ns     = as_md_list(set["n"]);
-        const std::vector<md_t> nrs    = as_md_list(set["nr"]);
-        const std::vector<md_t> nc_mul = as_md_list(set["nc_mul"]);
-        const std::vector<md_t> kcs    = as_md_list(set["kc"]);
-
-        std::vector<dlp_gemm_blocking_t> blocks;
-        for (md_t nr : nrs) {
-            for (md_t mul : nc_mul) {
-                for (md_t kc : kcs) {
-                    blocks.push_back({ 0, nr, 0, nr * mul, kc });
-                }
-            }
-        }
-
-        for (const auto& dt : set["dtypes"]) {
-            YamlCase proto;
-            proto.set      = name;
-            proto.dtype    = dt["name"].as<std::string>();
-            proto.trans    = trans;
-            proto.min_nr   = (md_t)dt["min_nr"].as<int64_t>();
-            proto.k_factor = (md_t)dt["k_factor"].as<int64_t>();
-            // f32 pack-B SIMD width is ISA-dependent (AVX2 YMM=8,
-            // AVX-512 ZMM=16), so the yaml f32 min_nr is replaced here.
-            if (proto.dtype == "f32") {
-                proto.min_nr = dlp_get_packb_f32f32f32of32_min_NR();
-            }
-            proto.blocks = blocks;
-
-            for (md_t k : ks) {
-                for (md_t n : ns) {
-                    if ((uint64_t)k * (uint64_t)n > max_elems) {
-                        continue;
-                    }
-                    for (char order : orders) {
-                        if (order == 'c'
-                            && ((uint64_t)k * (uint64_t)n > col_cap)) {
-                            continue;
-                        }
-                        YamlCase c = proto;
-                        c.order    = order;
-                        c.k        = k;
-                        c.n        = n;
-                        out.push_back(c);
-                    }
-                }
-            }
-        }
-    }
-    return out;
+    // f32 pack-B SIMD width is ISA-dependent (AVX2 YMM=8, AVX-512 ZMM=16);
+    // resolve it here so the framework-level YAML loader doesn't need to
+    // link against this kernel-internal symbol itself (see
+    // loadReorderRefCases() doc comment).
+    return loadReorderRefCases(path, dlp_get_packb_f32f32f32of32_min_NR());
 }
 
-class ReorderRefYaml : public ::testing::TestWithParam<YamlCase>
+class ReorderRefYaml : public ::testing::TestWithParam<ReorderRefCase>
 {};
 
 class PinnedThreadCount
@@ -300,8 +198,8 @@ class PinnedThreadCount
 
 TEST_P(ReorderRefYaml, RoundTrip)
 {
-    const YamlCase&   c = GetParam();
-    PinnedThreadCount pin((md_t)1);
+    const ReorderRefCase& c = GetParam();
+    PinnedThreadCount     pin((md_t)1);
 
     int ran = 0;
     for (const dlp_gemm_blocking_t& bp : c.blocks) {
@@ -352,9 +250,9 @@ TEST_P(ReorderRefYaml, RoundTrip)
 }
 
 std::string
-yaml_case_name(const ::testing::TestParamInfo<YamlCase>& info)
+yaml_case_name(const ::testing::TestParamInfo<ReorderRefCase>& info)
 {
-    const YamlCase& c = info.param;
+    const ReorderRefCase& c = info.param;
     return c.set + "_" + c.dtype + "_k" + std::to_string(c.k) + "_n"
            + std::to_string(c.n) + "_" + c.order + "_" + c.trans;
 }
