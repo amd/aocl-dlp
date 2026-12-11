@@ -27,6 +27,9 @@
 # Define compiler flags using interface libraries
 # This is the modern CMake way to handle compiler flags for Windows/MSVC
 
+# Include the common compiler flags file for shared compiler/atomic probes
+include(${CMAKE_CURRENT_LIST_DIR}/dlp_compiler_flags_common.cmake)
+
 # Generic flags for MSVC compiler
 set(DLP_GENERIC_FLAGS_MSVC
     /W4             # Warning level 4
@@ -379,36 +382,25 @@ function(dlp_set_jit_flags target)
     endif()
 endfunction()
 
-# Function to setup atomic support for C11 _Atomic and C++ std::atomic operations.
-# See dlp_compiler_flags_linux.cmake for detailed rationale.
+# Function to setup atomic support for C __atomic_* and C++ std::atomic operations.
+# See dlp_compiler_flags_linux.cmake and dlp_compiler_flags_common.cmake for rationale.
 function(dlp_setup_atomic_support)
     if(MSVC)
         # MSVC-like (cl.exe and clang-cl) have built-in atomic support via the
         # MSVC runtime / Interlocked intrinsics; libatomic is a GCC/Linux-only
         # runtime and does not exist for this toolchain.
         message(STATUS "MSVC-like: atomic support built-in, no additional linking needed")
-    elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
-        # MinGW/Clang/IntelLLVM on Windows — uses GCC's libatomic runtime
-        find_library(ATOMIC_LIBRARY NAMES atomic
-            HINTS
-                ${CMAKE_C_IMPLICIT_LINK_DIRECTORIES}
-                ${CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES}
-                ENV LIBRARY_PATH
+    elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM"
+           OR CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+        # MinGW/Clang/IntelLLVM on Windows — probe whether libatomic is needed
+        dlp_probe_and_link_libatomic(
+            "Ensure libatomic is installed and LIBRARY_PATH is set correctly."
         )
-
-        if(ATOMIC_LIBRARY)
-            target_link_libraries(${PROJECT_NAME} PRIVATE ${ATOMIC_LIBRARY})
-            target_link_libraries(${PROJECT_NAME}_static PRIVATE ${ATOMIC_LIBRARY})
-            message(STATUS "Linking with libatomic: ${ATOMIC_LIBRARY}")
-        else()
-            message(FATAL_ERROR "libatomic is required but was not found. "
-                "Ensure libatomic is installed and LIBRARY_PATH is set correctly.")
-        endif()
-    elseif(CMAKE_C_COMPILER_ID MATCHES "Intel")
+    elseif(CMAKE_C_COMPILER_ID MATCHES "Intel" AND CMAKE_CXX_COMPILER_ID MATCHES "Intel")
         # Intel Classic (icc/icpc) bundles atomic support in libirc
         message(STATUS "Intel Classic compiler: atomic support provided by libirc")
     else()
-        message(WARNING "Unknown compiler '${CMAKE_C_COMPILER_ID}': atomic support may require manual configuration")
+        message(WARNING "Unknown compiler (C='${CMAKE_C_COMPILER_ID}', CXX='${CMAKE_CXX_COMPILER_ID}'): atomic support may require manual configuration")
     endif()
 endfunction()
 

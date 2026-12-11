@@ -520,40 +520,33 @@ function(dlp_set_jit_flags target)
     endif()
 endfunction()
 
-# Function to setup atomic support for C11 _Atomic and C++ std::atomic operations.
-# GCC (and GCC-runtime-based compilers) may emit calls to __atomic_* symbols in
-# libatomic rather than inlining them, especially for C11 atomic_load_explicit /
-# atomic_store_explicit on _Atomic int64_t at lower optimization levels.
+# Function to setup atomic support for C __atomic_* and C++ std::atomic operations.
+# On x86-64, 1/4/8-byte atomics are normally inlined by the compiler without
+# requiring libatomic. Probe first and only link libatomic if the active
+# toolchain/flags actually emit out-of-line __atomic_* calls (e.g. -fno-inline-atomics).
 function(dlp_setup_atomic_support)
-    # Compilers that use GCC's libatomic runtime:
+    # Compilers that use GCC's libatomic runtime if out-of-line calls are emitted:
     #  GNU       - GCC
     #  Clang     - Clang/AOCC (uses GCC runtime on Linux)
     #  IntelLLVM - Intel oneAPI icx/icpx (LLVM-based, uses GCC runtime)
     # Compilers that do NOT need libatomic:
     #  Intel     - Intel Classic icc/icpc (bundles its own atomic runtime via libirc)
-    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
-        find_library(ATOMIC_LIBRARY NAMES atomic
-            HINTS
-                ${CMAKE_C_IMPLICIT_LINK_DIRECTORIES}
-                ${CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES}
-                ENV LIBRARY_PATH
-        )
-
-        if(ATOMIC_LIBRARY)
-            target_link_libraries(${PROJECT_NAME} PRIVATE ${ATOMIC_LIBRARY})
-            target_link_libraries(${PROJECT_NAME}_static PRIVATE ${ATOMIC_LIBRARY})
-            message(STATUS "Linking with libatomic: ${ATOMIC_LIBRARY}")
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM"
+       OR CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+        if(APPLE)
+            dlp_probe_and_link_libatomic(
+                "Verify your AppleClang/Clang toolchain and SDK configuration on macOS."
+            )
         else()
-            message(FATAL_ERROR "libatomic is required but was not found. "
-                "Ensure libatomic is installed (e.g., 'gcc-toolset-N-libatomic-devel' on RHEL, "
-                "'libatomic1' on Debian/Ubuntu). If using a GCC toolset, verify that "
-                "LIBRARY_PATH includes the toolset library directory.")
+            dlp_probe_and_link_libatomic(
+                "Ensure libatomic development files are installed (e.g., 'gcc-toolset-N-libatomic-devel' on RHEL, 'libatomic1' and 'libgcc-<N>-dev' on Debian/Ubuntu). If using a GCC toolset or DLP_GCC_TOOLCHAIN, verify that LIBRARY_PATH includes the toolset library directory."
+            )
         endif()
-    elseif(CMAKE_C_COMPILER_ID MATCHES "Intel")
+    elseif(CMAKE_C_COMPILER_ID MATCHES "Intel" AND CMAKE_CXX_COMPILER_ID MATCHES "Intel")
         # Intel Classic (icc/icpc) bundles atomic support in libirc
         message(STATUS "Intel Classic compiler: atomic support provided by libirc")
     else()
-        message(WARNING "Unknown compiler '${CMAKE_C_COMPILER_ID}': atomic support may require manual configuration")
+        message(WARNING "Unknown compiler (C='${CMAKE_C_COMPILER_ID}', CXX='${CMAKE_CXX_COMPILER_ID}'): atomic support may require manual configuration")
     endif()
 endfunction()
 

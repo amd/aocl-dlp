@@ -264,6 +264,34 @@ if(TARGET AoclDlp::openmp)
     )
 endif()
 
+if(TARGET AoclDlp::atomic)
+    set(_AoclDlp_atomic_hints)
+    if(DLP_GCC_TOOLCHAIN)
+        list(APPEND _AoclDlp_atomic_hints
+            "${DLP_GCC_TOOLCHAIN}"
+            "${DLP_GCC_TOOLCHAIN}/../../../../lib64"
+            "${DLP_GCC_TOOLCHAIN}/../../../../lib"
+        )
+    endif()
+    set(_AoclDlp_atomic_lib "_AoclDlp_atomic_lib-NOTFOUND")
+    find_library(_AoclDlp_atomic_lib NAMES atomic
+        HINTS
+            ${_AoclDlp_atomic_hints}
+            ENV LIBRARY_PATH
+            ${CMAKE_C_IMPLICIT_LINK_DIRECTORIES}
+            ${CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES}
+        NO_CACHE
+    )
+    if(NOT _AoclDlp_atomic_lib)
+        set(_AoclDlp_atomic_lib "atomic")
+    endif()
+    set_property(TARGET AoclDlp::atomic PROPERTY
+        INTERFACE_LINK_LIBRARIES "${_AoclDlp_atomic_lib}"
+    )
+    unset(_AoclDlp_atomic_hints)
+    unset(_AoclDlp_atomic_lib)
+endif()
+
 set(AoclDlp_INCLUDE_DIRS "")
 if(TARGET AoclDlp::aocl-dlp)
     get_target_property(AoclDlp_INCLUDE_DIRS
