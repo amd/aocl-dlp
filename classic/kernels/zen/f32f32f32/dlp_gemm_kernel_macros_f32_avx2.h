@@ -38,20 +38,19 @@
 #include "classic/dlp_simd_casts.h"
 
 /* ReLU scale (Parametric ReLU):  f(x) = x, when x > 0 and f(x) = a*x when x <=
- * 0 */
+ * 0. a*x is selected by the ordered compare x <= 0, as on the AVX-512 path:
+ * +/-0 is multiplied (sign and NaN/Inf slopes match) and a NaN x is kept.
+ * OR-ing max(x,0) with a*min(x,0) flips positive x for a < 0, and a sign-bit
+ * select skips +0. */
 #define RELU_SCALE_OP_F32S_AVX2(reg, scale, zreg, scratch2)                    \
-    scratch2 = _mm256_min_ps(reg, zreg);       /* <0 elems*/                   \
-    reg      = _mm256_max_ps(reg, zreg);       /* >=0 elems*/                  \
-    scratch2 = _mm256_mul_ps(scratch2, scale); /*scale <0 elems*/              \
-    reg      = _mm256_or_ps(reg, scratch2);
+    scratch2 = _mm256_mul_ps(reg, scale);                                      \
+    reg = _mm256_blendv_ps(reg, scratch2, _mm256_cmp_ps(reg, zreg, _CMP_LE_OS));
 
 /* ReLU scale (Parametric ReLU):  f(x) = x, when x > 0 and f(x) = a*x when x <=
- * 0 */
+ * 0. See RELU_SCALE_OP_F32S_AVX2. */
 #define RELU_SCALE_OP_F32S_SSE(reg, scale, zreg, scratch2)                     \
-    scratch2 = _mm_min_ps(reg, zreg);       /* <0 elems*/                      \
-    reg      = _mm_max_ps(reg, zreg);       /* >=0 elems*/                     \
-    scratch2 = _mm_mul_ps(scratch2, scale); /*scale <0 elems*/                 \
-    reg      = _mm_or_ps(reg, scratch2);
+    scratch2 = _mm_mul_ps(reg, scale);                                         \
+    reg      = _mm_blendv_ps(reg, scratch2, _mm_cmp_ps(reg, zreg, _CMP_LE_OS));
 
 /* TANH GeLU (x) = 0.5* x * (1 + tanh ( 0.797884 * ( x + ( 0.044715 * x^3 ) ) )
  * )  */

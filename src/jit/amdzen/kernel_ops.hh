@@ -478,7 +478,7 @@ class ReluScale : public kernelopsBase<ReluScale<KType>, KType>
     using typename opBase::RegType;
     using typename opBase::Traits;
 
-    static constexpr int NUM_SCRATCH_NEEDED = Traits::hasMaskSupport ? 2 : 3;
+    static constexpr int NUM_SCRATCH_NEEDED = Traits::hasMaskSupport ? 2 : 4;
 
     int                                 cmpMaskIdx = -1;
     utils::registerGuard<Xbyak::Opmask> cmpMaskGuard;

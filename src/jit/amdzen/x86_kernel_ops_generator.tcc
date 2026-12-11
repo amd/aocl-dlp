@@ -2527,6 +2527,11 @@ ReluScale<KType>::generateImpl(kernelOpsMetaData& op)
     RETURN_IF_ERROR(this->broadcastScalar(op.paramStorageDt,
                           this->jit->ptr[this->regTmp1], RegType(scaleIdx)));
 
+    // Both branches select alpha*x where the ordered compare x <= 0 holds
+    // (0x02 = LE_OS), so +/-0 is multiplied (sign and NaN/Inf slopes match)
+    // and a NaN x is left unchanged. Splitting x into max(x,0) and
+    // alpha*min(x,0) and OR-ing the halves is wrong for alpha < 0, and a
+    // sign-bit select skips +0.
     RETURN_IF_ERROR(this->vecPool->applyOp(NUM_SCRATCH_NEEDED - 1,
         [this](const int* s, int) -> jitGeneratorError {
             RegType zeroReg(s[0]);
@@ -2541,11 +2546,11 @@ ReluScale<KType>::generateImpl(kernelOpsMetaData& op)
                 this->jit->vmulps(RegType(reg) | cmpMask,
                                   RegType(reg), scaleReg);
             } else {
-                RegType scratchReg(s[1]);
-                this->jit->vminps(scratchReg, RegType(reg), zeroReg);
-                this->jit->vmaxps(RegType(reg), RegType(reg), zeroReg);
-                this->jit->vmulps(scratchReg, scratchReg, scaleReg);
-                this->jit->vorps(RegType(reg), RegType(reg), scratchReg);
+                RegType maskReg(s[1]), prodReg(s[2]);
+                this->jit->vcmpps(maskReg, RegType(reg), zeroReg, 0x02);
+                this->jit->vmulps(prodReg, RegType(reg), scaleReg);
+                this->jit->vblendvps(RegType(reg), RegType(reg), prodReg,
+                                     maskReg);
             }
         }));
 
@@ -2579,16 +2584,22 @@ Downscale<KType>::getLoadMode(ParamDim      dim,
     //
     // GEMV-N1 exception: the accumulator layout packs MR distinct M-rows
     // into the lanes of each ZMM register (each accumulator holds up to
-    // numElemsPerReg different rows). Broadcasting a single SF scalar across
-    // all lanes would apply the same factor to every row, which is wrong for
-    // per-row scaling. We therefore always use a vector load (PerCol path)
-    // for PerM on GEMV-N1, with the SF base offset by post_op_c_i so each
-    // register pulls the correct stride of M-row scale factors. This mirrors
-    // ADQuantize's GEMV-N1-specific row-major implementation.
+    // numElemsPerReg different rows). For row-major C, broadcasting a single
+    // SF scalar across all lanes would apply the same factor to every row,
+    // so PerM uses a vector load (PerCol path) with the SF base offset by
+    // post_op_c_i. This mirrors ADQuantize's GEMV-N1 row-major handling.
+    //
+    // For col-major C the m/n swap makes the kernel's lanes walk the
+    // caller's N axis while the caller's M axis collapses to the single
+    // kernel column, so the PerM vector holds exactly one value and must be
+    // broadcast (dual of PerN row-major below).
 
     if (dim == ParamDim::PerM) {
-        if (this->isGEMVN1())
-            return LoadMode::PerCol;
+        if (this->isGEMVN1()) {
+            if (fmt == storageFormat::rowMajor)
+                return LoadMode::PerCol;
+            return LoadMode::Scalar;
+        }
         if (fmt == storageFormat::rowMajor) return LoadMode::PerRow;
         return LoadMode::PerCol;
     }
